@@ -41,17 +41,20 @@ jobs:
       AZURE_API_KEY: ${{ secrets.AZURE_API_KEY }}
       LUNA_BASE_URL: ${{ secrets.LUNA_BASE_URL }}
       LUNA_API_KEY: ${{ secrets.LUNA_API_KEY }}
+      BACKUP_LUNA_BASE_URL: ${{ secrets.BACKUP_LUNA_BASE_URL }}
+      BACKUP_LUNA_API_KEY: ${{ secrets.BACKUP_LUNA_API_KEY }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       HF_USERNAME: ${{ secrets.HF_USERNAME }}
       LUNA_MODEL: ${{ secrets.LUNA_MODEL }}
       TERRA_MODEL: ${{ secrets.TERRA_MODEL }}
       LUNA_PRICE: ${{ secrets.LUNA_PRICE }}
       TERRA_PRICE: ${{ secrets.TERRA_PRICE }}
+      TERRA_FALLBACK_STUCK_EFFORT: ${{ secrets.TERRA_FALLBACK_STUCK_EFFORT }}
       GH_API_TOKEN: ${{ github.token }}
       JOBS: ${{ inputs.jobs || '20' }}
       RUN_ID: ${{ inputs.run_id }}
       FORCE: ${{ inputs.force || '0' }}
-      TOTAL_CAP: ${{ vars.TOTAL_CAP || '100' }}
+      TOTAL_CAP: ${{ vars.TOTAL_CAP || '92' }}
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
@@ -84,6 +87,8 @@ jobs:
       AZURE_API_KEY: ${{ secrets.AZURE_API_KEY }}
       LUNA_BASE_URL: ${{ secrets.LUNA_BASE_URL }}
       LUNA_API_KEY: ${{ secrets.LUNA_API_KEY }}
+      BACKUP_LUNA_BASE_URL: ${{ secrets.BACKUP_LUNA_BASE_URL }}
+      BACKUP_LUNA_API_KEY: ${{ secrets.BACKUP_LUNA_API_KEY }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       HF_USERNAME: ${{ secrets.HF_USERNAME }}
       LUNA_MODEL: ${{ secrets.LUNA_MODEL }}
@@ -95,6 +100,7 @@ jobs:
       TERRA_PLAN_EFFORT: ${{ secrets.TERRA_PLAN_EFFORT }}
       TERRA_ACT_EFFORT: ${{ secrets.TERRA_ACT_EFFORT }}
       TERRA_LOOK_EFFORT: ${{ secrets.TERRA_LOOK_EFFORT }}
+      TERRA_FALLBACK_STUCK_EFFORT: ${{ secrets.TERRA_FALLBACK_STUCK_EFFORT }}
       GH_API_TOKEN: ${{ github.token }}
       JOB: ${{ matrix.job }}
       JOBS: ${{ inputs.jobs || '20' }}
