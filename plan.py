@@ -19,6 +19,7 @@ import proxy  # noqa: E402
 E = os.environ.get
 TOTAL_CAP, MIN_LEFT, MAX_JOB = float(E("TOTAL_CAP", "58")), 2.0, 1.5
 JOBS, SHARD, PER_JOB = int(E("JOBS") or "20"), 15, int(E("GOALS_PER_JOB", "72"))
+INSTALL_GB, INSTALLED_PER_APK = float(E("SHARD_INSTALL_GB", "6")), 2.5  # emulator disk is 10 GB; installed size ~2.5x the APK splits
 RAW = f"{E('HF_USERNAME')}/zero-performer-raw"
 APKS = f"{E('HF_USERNAME')}/zero-performer-apks"
 BUILTIN = {"Chrome", "Clock", "Calendar", "Contacts", "Files", "Settings", "Camera", "Photos", "Maps", "YouTube", "Google"}
@@ -70,7 +71,15 @@ def shards(apps, jobs, rng):
                 mixed.append(c.pop())
     n = len(mixed)
     k = min(SHARD, n)
-    return [[mixed[((j * n) // jobs + i) % n] for i in range(k)] for j in range(jobs)] if n else [[] for _ in range(jobs)]
+    def cap(shard):  # keep the shard's installs under INSTALL_GB: skip apps that do not fit, smaller ones later may
+        out, used = [], 0.0
+        for a in shard:
+            mb = float(a.get("size_mb") or 0) * INSTALLED_PER_APK
+            if used + mb <= INSTALL_GB * 1000:
+                out.append(a)
+                used += mb
+        return out
+    return [cap([mixed[((j * n) // jobs + i) % n] for i in range(k)]) for j in range(jobs)] if n else [[] for _ in range(jobs)]
 
 
 def main():
