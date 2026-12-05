@@ -111,12 +111,21 @@ def mock_upstream(call):
 
 @contextmanager
 def file_lock(path, stale_s=30.0):
-    """Cross-process lock: whoever creates the file holds it. A lock older than stale_s is from a dead process."""
+    """Cross-process lock: whoever creates the file holds it. A lock older than stale_s is from a dead process.
+    On Windows, creating the file while another process is deleting it raises PermissionError: wait and retry too
+    (a PermissionError that lasts longer than stale_s is real and is raised)."""
+    denied_since = None
     while True:
         try:
             os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
             break
-        except FileExistsError:
+        except (FileExistsError, PermissionError) as x:
+            if isinstance(x, PermissionError):
+                denied_since = denied_since or time.time()
+                if time.time() - denied_since > stale_s:
+                    raise
+            else:
+                denied_since = None
             with suppress(OSError):
                 if time.time() - os.path.getmtime(path) > stale_s:
                     os.remove(path)
