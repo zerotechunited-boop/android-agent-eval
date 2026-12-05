@@ -1,0 +1,60 @@
+{"id": "g3f96b4c2a3", "app": "Chrome", "goal": "Turn on Chrome's desktop site option for example.com.", "difficulty": "moderate", "category": "settings_toggle"}
+{"id": "g6e479bb4de", "app": "Chrome", "goal": "Search the web for the tallest mountain in Africa.", "difficulty": "simple", "category": "search"}
+{"id": "g2e2fc38af9", "app": "Messages", "goal": "Use the search feature in Messages to look for conversations containing 'appointment'.", "difficulty": "moderate", "category": "search"}
+{"id": "g8cdf81d916", "app": "Calendar", "goal": "Open Calendar and dismiss any welcome or permission prompts, then show the current month.", "difficulty": "simple", "category": "popup_dialog"}
+{"id": "gb75a8dac11", "app": "Google", "goal": "Open the Google app's search screen.", "difficulty": "simple", "category": "single_action"}
+{"id": "g3f6af50bcd", "app": "Chrome", "goal": "Search Chrome for 'how do honeybees communicate' and leave the results visible.", "difficulty": "simple", "category": "form_typing"}
+{"id": "ge345244227", "app": "Google", "goal": "Search Google for the weather in Portland, Maine.", "difficulty": "simple", "category": "search"}
+{"id": "g5ab0dd927d", "app": "Google", "goal": "Search for Mount Fuji's height, then refine the search to show the height in feet.", "difficulty": "moderate", "category": "multi_step"}
+{"id": "g79c32d429a", "app": "Chrome", "goal": "Go to Wikipedia and find the capital of New Zealand.", "difficulty": "moderate", "category": "web_chrome"}
+{"id": "g107a19a2eb", "app": "Photos", "goal": "Show me the photo library on this device.", "difficulty": "simple", "category": "single_action", "needs": ["Files", "Photos"]}
+{"id": "g8e583c5cdd", "app": "Files", "goal": "Check the name of the first image in Images, then search for that name on the web in Chrome.", "difficulty": "hard", "category": "cross_app", "needs": ["Files", "Photos"]}
+{"id": "gb8e464e074", "app": "Photos", "goal": "Open the Library. If Photos asks for permission to access device photos, allow it so the library can be shown.", "difficulty": "moderate", "category": "popup_dialog", "needs": ["Files", "Photos"]}
+{"id": "g4fd66f30d0", "app": "Files", "goal": "Scroll through internal storage folders and find the folder named Podcasts.", "difficulty": "hard", "category": "scroll_find", "needs": ["Files", "Photos"]}
+{"id": "g19fa7bf1d3", "app": "Calendar", "goal": "Open Calendar settings.", "difficulty": "simple", "category": "single_action"}
+{"id": "g26e5a70333", "app": "Chrome", "goal": "Search the web for pictures of red pandas.", "difficulty": "simple", "category": "search"}
+{"id": "gf2b66c7572", "app": "Messages", "goal": "Go into Messages settings, then return to the conversation list.", "difficulty": "simple", "category": "navigation_back"}
+{"id": "g524377d218", "app": "Messages", "goal": "Turn on dark mode in Google Messages.", "difficulty": "moderate", "category": "settings_toggle"}
+{"id": "g20dbc685ad", "app": "Chrome", "goal": "Open example.com and tap the site controls icon to show its site information popup.", "difficulty": "moderate", "category": "popup_dialog"}
+{"id": "g3e854640d4", "app": "Files", "goal": "Create a folder named “Trip Notes” in Documents.", "difficulty": "moderate", "category": "form_typing", "needs": ["Files", "Photos"]}
+{"id": "g0e3e3dd6d1", "app": "Chrome", "goal": "Open the Wikipedia article on the Moon and scroll to the section about exploration.", "difficulty": "hard", "category": "scroll_find"}
+{"id": "g95ea05f938", "app": "Calendar", "goal": "Set the first day of the week to Monday in Calendar settings.", "difficulty": "moderate", "category": "settings_toggle"}
+{"id": "gad977d71f8", "app": "Chrome", "goal": "Open a new tab in Chrome.", "difficulty": "simple", "category": "single_action"}
+{"id": "gf83104d725", "app": "Photos", "goal": "Open a photo, note its date, then look up the season for that date in Chrome.", "difficulty": "hard", "category": "cross_app", "needs": ["Files", "Photos"]}
+{"id": "g6d8ed4033a", "app": "Files", "goal": "Go into Documents, then navigate back to the main Files screen.", "difficulty": "simple", "category": "navigation_back", "needs": ["Files", "Photos"]}
+{"id": "g8051ccd341", "app": "Chrome", "goal": "Type 'aurora borealis' into Wikipedia's search box.", "difficulty": "simple", "category": "form_typing"}
+{"id": "g30397ab469", "app": "Calendar", "goal": "Go to December 2027 in month view, then switch to week view.", "difficulty": "hard", "category": "multi_step"}
+{"id": "g18226c8a1a", "app": "Clock", "goal": "Start the stopwatch.", "difficulty": "simple", "category": "single_action", "needs": ["Phone", "Clock"]}
+{"id": "ga922acde53", "app": "Messages", "goal": "Turn off message preview notifications in Messages settings.", "difficulty": "moderate", "category": "settings_toggle"}
+{"id": "g1e83d809d7", "app": "Photos", "goal": "Search the library for “beach”.", "difficulty": "simple", "category": "search", "needs": ["Files", "Photos"]}
+{"id": "gc97a415c2b", "app": "Chrome", "goal": "On Google Translate, type 'Where is the train station?' into the source text box.", "difficulty": "simple", "category": "form_typing"}
+{"id": "gcca01b654d", "app": "Google", "goal": "Type 'how do volcanoes form' into the Google search box, but don't submit it.", "difficulty": "simple", "category": "form_typing"}
+{"id": "gd71d1faea7", "app": "Files", "goal": "Can you find the file I need?", "difficulty": "simple", "category": "clarify", "needs": ["Files", "Photos"]}
+{"id": "gfdebe78be9", "app": "Messages", "goal": "Open Messages settings and find the current setting for message previews.", "difficulty": "moderate", "category": "multi_step"}
+{"id": "gd8f99e58ef", "app": "Messages", "goal": "Open the new conversation screen.", "difficulty": "simple", "category": "single_action"}
+{"id": "g677698a577", "app": "Calendar", "goal": "Open Calendar settings, then go back to the calendar.", "difficulty": "moderate", "category": "navigation_back"}
+{"id": "g27c100d27c", "app": "Chrome", "goal": "Open the Wikipedia page for the Moon and find its radius.", "difficulty": "moderate", "category": "web_chrome"}
+{"id": "geaca82142d", "app": "Photos", "goal": "Open the Library tab, choose an album, and open one of its photos.", "difficulty": "moderate", "category": "multi_step", "needs": ["Files", "Photos"]}
+{"id": "g22e557ec61", "app": "Files", "goal": "Search Files for “report”.", "difficulty": "simple", "category": "search", "needs": ["Files", "Photos"]}
+{"id": "g044e386ead", "app": "Chrome", "goal": "Visit the National Weather Service website in Chrome and find the forecast for Seattle.", "difficulty": "hard", "category": "web_chrome"}
+{"id": "gf9b24bc7b5", "app": "Google", "goal": "Find the capital of Slovenia in Google, then search for that city's weather in Chrome.", "difficulty": "hard", "category": "cross_app"}
+{"id": "g60c72dc966", "app": "Photos", "goal": "Scroll through the albums until you find one named Screenshots, then open it.", "difficulty": "hard", "category": "scroll_find", "needs": ["Files", "Photos"]}
+{"id": "g81964ff853", "app": "Chrome", "goal": "Find the title of Taylor Swift's debut album on the web, then search for that album in YouTube Music.", "difficulty": "hard", "category": "cross_app"}
+{"id": "gafc7e183bc", "app": "Messages", "goal": "Look through the Messages settings and find the option for automatic previews.", "difficulty": "moderate", "category": "scroll_find"}
+{"id": "g546d3d3a52", "app": "Photos", "goal": "Open a photo and tell me when it was taken, according to its details.", "difficulty": "moderate", "category": "info_lookup", "needs": ["Files", "Photos"]}
+{"id": "gd8e6a13275", "app": "Chrome", "goal": "Open Wikipedia's article on Mars and scroll down to find the section about its moons.", "difficulty": "hard", "category": "scroll_find"}
+{"id": "gd5c639c31d", "app": "Calendar", "goal": "Switch Calendar to month view.", "difficulty": "simple", "category": "single_action"}
+{"id": "ga7f7dbd39c", "app": "Files", "goal": "Open Images. If a first-run prompt or permission dialog appears, dismiss or allow it as needed to view the folder.", "difficulty": "moderate", "category": "popup_dialog", "needs": ["Files", "Photos"]}
+{"id": "g55b4009886", "app": "Google", "goal": "Search for red pandas, open a result, and then go back to the search results.", "difficulty": "moderate", "category": "navigation_back"}
+{"id": "g26fec570c4", "app": "Files", "goal": "How much storage space is being used on this device?", "difficulty": "simple", "category": "info_lookup", "needs": ["Files", "Photos"]}
+{"id": "g7206163001", "app": "Files", "goal": "Open Downloads.", "difficulty": "simple", "category": "single_action", "needs": ["Files", "Photos"]}
+{"id": "g557a6863b3", "app": "Photos", "goal": "Open a photo from the Library, then go back to the album list.", "difficulty": "simple", "category": "navigation_back", "needs": ["Files", "Photos"]}
+{"id": "gd2f00d4355", "app": "Files", "goal": "Switch Downloads to grid view, then sort the files by name.", "difficulty": "moderate", "category": "multi_step", "needs": ["Files", "Photos"]}
+{"id": "g8646569efb", "app": "Chrome", "goal": "Find the date of Easter Sunday in 2027 on timeanddate.com, then show that date in Calendar.", "difficulty": "hard", "category": "cross_app"}
+{"id": "g52a1894c60", "app": "Files", "goal": "Switch the Images folder from list view to grid view.", "difficulty": "simple", "category": "settings_toggle", "needs": ["Files", "Photos"]}
+{"id": "g342afe17cf", "app": "Chrome", "goal": "Open Chrome and search for the National Park Service website. Dismiss any first-run or consent prompts without signing in.", "difficulty": "hard", "category": "popup_dialog"}
+{"id": "gba2e128cb8", "app": "Chrome", "goal": "Look up the date of the 2028 summer solstice, then show that date in Calendar.", "difficulty": "hard", "category": "cross_app"}
+{"id": "ge86ff788e6", "app": "Phone", "goal": "Show me the Favorites tab.", "difficulty": "simple", "category": "single_action", "needs": ["Phone", "Clock"]}
+{"id": "g0a79bfead8", "app": "Chrome", "goal": "According to Wikipedia, what year was the Eiffel Tower completed?", "difficulty": "moderate", "category": "info_lookup"}
+{"id": "gef31f8f39f", "app": "Phone", "goal": "Open the Phone app’s keypad.", "difficulty": "simple", "category": "single_action", "needs": ["Phone", "Clock"]}
+{"id": "gb48edbe87a", "app": "Files", "goal": "In Downloads, change the sort order from name to newest first.", "difficulty": "simple", "category": "settings_toggle", "needs": ["Files", "Photos"]}
