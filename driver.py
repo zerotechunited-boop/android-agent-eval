@@ -5,7 +5,7 @@ Never use `uiautomator dump` while a task runs: it unbinds TinyAgent's accessibi
 (that was the cause of the early "stopped after 6 s, 1 call" probe runs).
 Quick check by hand:  python driver.py --serial emulator-5554 --proxy-port 8081 "open the Clock app"
 """
-import argparse, csv, glob, io, json, os, re, shutil, subprocess, time, urllib.request
+import argparse, csv, glob, io, json, os, random, re, shutil, subprocess, time, urllib.request
 from pathlib import Path
 
 import proxy
@@ -26,6 +26,7 @@ NO_CLEAR = KEEP | {CHROME, "com.google.android.gms", "com.android.vending", "com
                    "com.google.android.packageinstaller", "com.android.packageinstaller",
                    "com.google.android.inputmethod.latin", "com.android.settings.intelligence"}
 CHROME_CLEAR_EVERY = 20  # tasks that touched Chrome between two `pm clear com.android.chrome` (first-run screens then)
+CLEAR_SHARE = 0.2  # share of tasks after which the touched apps are `pm clear`ed; after the others they are force-stopped
 TASK_TIMEOUT_S, STOP_WAIT_S, POLL_S = 480, 90, 2
 
 
@@ -261,13 +262,16 @@ class Driver:
                 self.adb("forward", "--remove", f"tcp:{port}")
         return closed
 
-    def clean_after(self, touched):
-        """After a task: `pm clear` every app it touched (except NO_CLEAR), Chrome back to one blank tab (cleared every
-        CHROME_CLEAR_EVERY Chrome tasks), then the home screen. -> list of what was done."""
+    def clean_after(self, touched, task_id=""):
+        """After a task: the apps it touched (except NO_CLEAR) are `pm clear`ed after CLEAR_SHARE of the tasks (random,
+        seeded by the task id) and otherwise force-stopped, so they reopen at their start screen without first-run
+        screens and sign-in walls every time. Chrome goes back to one blank tab (cleared every CHROME_CLEAR_EVERY Chrome
+        tasks), then the home screen. -> list of what was done."""
         touched = {p for p in touched if re.fullmatch(r"[\w.]+", p or "")}  # windows without a package report ""
-        done = [f"clear {p}" for p in sorted(touched - NO_CLEAR)]
+        clear = random.Random(f"clear-{task_id}").random() < CLEAR_SHARE
+        done = [f"{'clear' if clear else 'stop'} {p}" for p in sorted(touched - NO_CLEAR)]
         for p in sorted(touched - NO_CLEAR):
-            self.sh(f"pm clear {p} >/dev/null")
+            self.sh(f"pm clear {p} >/dev/null" if clear else f"am force-stop {p}")
         if CHROME in touched:
             self.chrome_uses += 1
             if self.chrome_uses % CHROME_CLEAR_EVERY == 0:
