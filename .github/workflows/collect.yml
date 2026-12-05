@@ -1,0 +1,115 @@
+name: collect
+run-name: collect ${{ inputs.run_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: parallel jobs (one emulator each)
+        default: "2"
+        required: true
+      run_id:
+        description: run id (letters, digits, _)
+        required: true
+      minutes:
+        description: minutes of tasks per job
+        default: "25"
+        required: true
+      job_budget:
+        description: USD budget per job
+        default: "0.5"
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        env:
+          JOBS: ${{ inputs.jobs }}
+        run: python3 -c 'import json, os; print("matrix=" + json.dumps(list(range(int(os.environ["JOBS"])))))' >> "$GITHUB_OUTPUT"
+
+  collect:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      AZURE_BASE_URL: ${{ secrets.AZURE_BASE_URL }}
+      AZURE_API_KEY: ${{ secrets.AZURE_API_KEY }}
+      LUNA_BASE_URL: ${{ secrets.LUNA_BASE_URL }}
+      LUNA_API_KEY: ${{ secrets.LUNA_API_KEY }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      HF_USERNAME: ${{ secrets.HF_USERNAME }}
+      LUNA_MODEL: ${{ secrets.LUNA_MODEL }}
+      TERRA_MODEL: ${{ secrets.TERRA_MODEL }}
+      LUNA_PRICE: ${{ secrets.LUNA_PRICE }}
+      TERRA_PRICE: ${{ secrets.TERRA_PRICE }}
+      LUNA_PLAN_EFFORT: ${{ secrets.LUNA_PLAN_EFFORT }}
+      LUNA_ACT_EFFORT: ${{ secrets.LUNA_ACT_EFFORT }}
+      TERRA_PLAN_EFFORT: ${{ secrets.TERRA_PLAN_EFFORT }}
+      TERRA_ACT_EFFORT: ${{ secrets.TERRA_ACT_EFFORT }}
+      TERRA_LOOK_EFFORT: ${{ secrets.TERRA_LOOK_EFFORT }}
+      GH_API_TOKEN: ${{ github.token }}
+      JOB: ${{ matrix.job }}
+      JOBS: ${{ inputs.jobs }}
+      RUN_ID: ${{ inputs.run_id }}
+      MINUTES: ${{ inputs.minutes }}
+      JOB_BUDGET: ${{ inputs.job_budget }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Python packages
+        run: pip install -q "openai>=1.60" "huggingface_hub==0.36.2"
+
+      - name: Collect
+        timeout-minutes: 340
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          ram-size: 3072M
+          cores: 3
+          disk-size: 8G
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
+          disable-animations: true
+          script: python job.py
+
+      - name: Upload to HF
+        if: always()
+        run: python job.py --upload-only
+
+      - name: Pack artifact (encrypted)
+        if: always()
+        run: |
+          if [ -d data ]; then tar czf - data | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:HF_TOKEN -out "data-${JOB}.tgz.enc"; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: data-${{ inputs.run_id }}-${{ matrix.job }}
+          path: data-*.tgz.enc
+          retention-days: 7
+          if-no-files-found: ignore
