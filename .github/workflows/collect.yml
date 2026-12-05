@@ -2,7 +2,7 @@ name: collect
 run-name: collect ${{ inputs.run_id || 'scheduled' }}
 on:
   schedule:
-    - cron: "0 */6 * * *"
+    - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
       jobs:
@@ -51,6 +51,7 @@ jobs:
       JOBS: ${{ inputs.jobs || '20' }}
       RUN_ID: ${{ inputs.run_id }}
       FORCE: ${{ inputs.force || '0' }}
+      TOTAL_CAP: ${{ vars.TOTAL_CAP || '100' }}
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
