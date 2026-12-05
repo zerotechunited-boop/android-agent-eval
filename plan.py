@@ -17,7 +17,7 @@ import goals as G  # noqa: E402
 import proxy  # noqa: E402
 
 E = os.environ.get
-TOTAL_CAP, MIN_LEFT, MAX_JOB = float(E("TOTAL_CAP", "58")), 2.0, 1.5
+TOTAL_CAP, MIN_LEFT, MAX_JOB = float(E("TOTAL_CAP", "100")), 2.0, 1.5
 JOBS, SHARD, PER_JOB = int(E("JOBS") or "20"), 15, int(E("GOALS_PER_JOB", "72"))
 INSTALL_GB, INSTALLED_PER_APK = float(E("SHARD_INSTALL_GB", "6")), 2.5  # emulator disk is 10 GB; installed size ~2.5x the APK splits
 RAW = f"{E('HF_USERNAME')}/zero-performer-raw"
