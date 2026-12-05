@@ -20,7 +20,8 @@ DEFAULTS = {"LUNA_MODEL": "gpt-6-luna", "TERRA_MODEL": "gpt-6.1-terra", "LUNA_PR
             "LUNA_PLAN_EFFORT": "medium", "LUNA_ACT_EFFORT": "none", "TERRA_PLAN_EFFORT": "medium",
             "TERRA_ACT_EFFORT": "low", "TERRA_LOOK_EFFORT": "low", "BUDGET_USD": "2"}
 IMAGE_TOKENS = 1500  # worst-case input tokens per image when reserving budget
-DEDUPE_S = 120  # an identical request within this many seconds of a success gets the same answer
+DEDUPE_S = 14400  # reuse exact non-PLAN answers for 4 hours (covers a full job) at $0 upstream cost
+MAX_CACHE = 4096
 DOWN_S = 1800  # after a "DeploymentNotFound", calls routed to that model go to the other one for this long
 MODELS, PRICES = {"luna": "LUNA_MODEL", "terra": "TERRA_MODEL"}, {"luna": "LUNA_PRICE", "terra": "TERRA_PRICE"}
 
@@ -106,10 +107,11 @@ def strip_think(s):
     return s.rsplit("</think>", 1)[-1].strip()
 
 
-def cost(price, tokens_in, tokens_out):
-    """price = "in,out" USD per 1M tokens."""
+def cost(price, tokens_in, tokens_out, cached=0):
+    """price = "in,out" USD per 1M tokens (cached input tokens get a 75% Azure prompt-cache discount)."""
     price = [float(x) for x in price.split(",")]
-    return (tokens_in * price[0] + tokens_out * price[1]) / 1e6
+    uncached = max(0, tokens_in - cached)
+    return ((uncached + cached * 0.25) * price[0] + tokens_out * price[1]) / 1e6
 
 
 def err(message):
@@ -206,6 +208,7 @@ class Proxy:
         self.lock = threading.Lock()  # task, dedupe table, learned efforts, clients
         self.rec_lock = threading.Lock()
         self.recent = {}  # request hash -> [Event, (status, body), finish time of a success]
+        self.cache_meta = {}  # request hash -> {"task_id": tid, "row": recorded dict} for cross-task $0 reuse
         self.rejected = set()  # (model, effort) pairs a model refused
         self.clients = {}
         self.down = {}  # 'luna'/'terra' -> time until which its deployment counts as missing
@@ -284,7 +287,7 @@ class Proxy:
         try:
             out, _, price = self.call_routed({"type": "OTHER", "which": which, "effort": effort, "max_tokens": max_tokens,
                                               "messages": messages})
-            usd = cost(price, out["prompt"], out["completion"])
+            usd = cost(price, out["prompt"], out["completion"], out.get("cached", 0))
         finally:
             self.budget.settle(rid, usd)
         return strip_think(out["text"])
@@ -307,7 +310,8 @@ class Proxy:
             client = self.clients[(base, key, terra)]
         try:  # never temperature or max_tokens (Luna rejects max_tokens)
             r = client.chat.completions.create(model=call["model"], messages=call["messages"],
-                                               max_completion_tokens=call["max_tokens"], reasoning_effort=call["effort"])
+                                               max_completion_tokens=call["max_tokens"], reasoning_effort=call["effort"],
+                                               prompt_cache_key=f"ta-{call['type']}-{call['model']}")
         except openai.APIStatusError as e:
             raise UpstreamError(e.status_code, str(e.message)) from None
         except openai.APIConnectionError as e:  # includes APITimeoutError
@@ -357,15 +361,35 @@ class Proxy:
             now = time.time()
             for k in [k for k, v in self.recent.items() if v[2] and now - v[2] > DEDUPE_S]:
                 del self.recent[k]
+                self.cache_meta.pop(k, None)
+            while len(self.recent) >= MAX_CACHE:
+                oldest = next((k for k, v in self.recent.items() if v[2]), None)
+                if oldest is None:
+                    break
+                del self.recent[oldest]
+                self.cache_meta.pop(oldest, None)
             entry, mine = self.recent.get(key), False
             if entry is None:
                 entry, mine = [threading.Event(), None, 0.0], True
                 self.recent[key] = entry
-        if not mine:  # the app retried on timeout: wait for the first request's answer
+        if not mine:
             entry[0].wait()
-            return entry[1]
+            res = entry[1]
+            with self.lock:
+                task = dict(self.task or {})
+                meta = self.cache_meta.get(key)
+            if res and res[0] == 200 and meta and task.get("task_id") and task.get("task_id") != meta["task_id"]:
+                row = dict(meta["row"])
+                row.update({"ts": round(time.time(), 3), "task_id": task.get("task_id"),
+                            "difficulty": task.get("difficulty") or "simple", "goal": self.red(task.get("goal")),
+                            "route_reason": row["route_reason"] + " (cached)",
+                            "usage": {"prompt": 0, "cached": 0, "completion": 0, "reasoning": 0},
+                            "cost_usd": 0.0, "latency_ms": 0})
+                self.record(row)
+                print(f"{self.name} {row['type']} {row['model']} {row['effort']} 0ms $0.00000 (cached)", flush=True)
+            return res
         try:
-            res = self.answer(msgs)
+            res = self.answer(msgs, cache_key=key)
         except Exception as e:  # never leave waiters hanging
             res = 500, err(f"proxy error: {type(e).__name__}")
         # A finished PLAN is not reused: the app re-asks an unreadable plan with identical messages and needs a fresh answer.
@@ -376,10 +400,11 @@ class Proxy:
                 entry[2] = time.time()
             else:
                 self.recent.pop(key, None)  # failures are not cached: the next retry tries again
+                self.cache_meta.pop(key, None)
         entry[0].set()
         return res
 
-    def answer(self, msgs):
+    def answer(self, msgs, cache_key=None):
         system = next((split_content(m.get("content"))[0] for m in msgs if m.get("role") == "system"), "")
         parts = [split_content(m.get("content")) for m in msgs if m.get("role") == "user"]
         user, images = "\n".join(t for t, _ in parts), [i for _, im in parts for i in im]
@@ -400,7 +425,7 @@ class Proxy:
         t0, out, error, usd = time.time(), None, None, 0.0
         try:
             out, _, price = self.call_routed(call)
-            usd = cost(price, out["prompt"], out["completion"])
+            usd = cost(price, out["prompt"], out["completion"], out.get("cached", 0))
         except UpstreamError as e:
             error = f"HTTP {e.status}: {e}"[:300]
         except Exception as e:
@@ -412,13 +437,17 @@ class Proxy:
         model = call["model"]  # the model that answered (or failed last), after any deployment fallback
         if call["which"] != which:
             reason += f" ({which} down)"
-        self.record({
+        row = {
             "ts": round(t0, 3), "proxy": self.name, "task_id": task.get("task_id"), "difficulty": difficulty,
             "goal": self.red(task.get("goal")), "type": typ, "model": model, "effort": call["effort"], "route_reason": reason,
             "system": self.red(system), "user": self.red(user), "image": self.save_image(images[0]) if images else None,
             "reply": self.red(reply),
             "usage": {k: out[k] for k in ("prompt", "cached", "completion", "reasoning")} if out else None,
-            "cost_usd": round(usd, 8), "latency_ms": ms, "error": self.red(error)})
+            "cost_usd": round(usd, 8), "latency_ms": ms, "error": self.red(error)}
+        if cache_key and not error and typ != "PLAN":
+            with self.lock:
+                self.cache_meta[cache_key] = {"task_id": task.get("task_id"), "row": row}
+        self.record(row)
         print(f"{self.name} {typ} {model} {call['effort']} {ms}ms ${usd:.5f}" + (" ERROR" if error else ""), flush=True)
         if error:
             return 503, err(f"upstream failed: {self.red(error)}")
