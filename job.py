@@ -170,6 +170,39 @@ class Job:
             self.counts[st] = self.counts.get(st, 0) + 1
             say(f"{task_id} {st} {res['seconds']}s {row['acts']} ACT ${row['usd']}")
         self.drv.clean_after(res.get("touched") or [])
+        return row
+
+    def recover(self):
+        """The emulator went offline: restart adb, then the emulator itself (AVD 'test' made by android-emulator-runner).
+        -> True when it is back."""
+        import driver
+        say("emulator offline: restarting adb")
+        for cmd in (["kill-server"], ["start-server"]):
+            subprocess.run([driver.ADB, *cmd], capture_output=True, timeout=60)
+        time.sleep(15)
+        if self.drv.online():
+            return True
+        say("restarting the emulator")
+        with contextlib.suppress(Exception):
+            subprocess.run([driver.ADB, "-s", SERIAL, "emu", "kill"], capture_output=True, timeout=30)
+        time.sleep(10)
+        subprocess.run(["pkill", "-9", "-f", "qemu-system"], capture_output=True)
+        sdk = Path(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or "/usr/local/lib/android/sdk")
+        out = open(DATA / "logs" / "emulator_restart.log", "a")
+        subprocess.Popen([str(sdk / "emulator" / "emulator"), "-avd", "test", "-port", "5554", "-no-window", "-gpu",
+                          "swiftshader_indirect", "-no-snapshot", "-noaudio", "-no-boot-anim", "-camera-back", "emulated",
+                          "-camera-front", "emulated", "-memory", "3072", "-cores", "3"],
+                         stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        t0 = time.time()
+        while time.time() - t0 < 600:
+            time.sleep(15)
+            if self.drv.online():
+                time.sleep(30)
+                self.drv.sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; "
+                            "settings put global animator_duration_scale 0")
+                say(f"emulator back after {int(time.time() - t0)} s")
+                return True
+        return False
 
     def main(self):
         import driver, proxy
@@ -178,8 +211,26 @@ class Job:
         budget = proxy.Budget(DATA, self.a.budget)
         self.ensure_proxy()
         dlog = open(DATA / "logs" / "driver.log", "a", encoding="utf-8")
-        self.drv = driver.Driver(SERIAL, PORT, log=lambda m: (dlog.write(time.strftime("%H:%M:%S ") + m + "\n"), dlog.flush()),
-                                 env=dict(os.environ), data=DATA)
+        class GhDriver(driver.Driver):
+            """The app reaches the proxy over `adb reverse` at 127.0.0.1 instead of 10.0.2.2: on some runners the
+            emulator could not connect to 10.0.2.2 at all (every call failed, tasks ended "stopped")."""
+            def prefs_xml(self):
+                return super().prefs_xml().replace("10.0.2.2", "127.0.0.1")
+
+            def reverse(self):
+                if f"tcp:{PORT}" not in self.adb("reverse", "--list"):
+                    self.adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
+
+            def setup(self):
+                self.reverse()
+                super().setup()
+
+            def ready(self):
+                super().ready()
+                self.reverse()
+
+        self.drv = GhDriver(SERIAL, PORT, log=lambda m: (dlog.write(time.strftime("%H:%M:%S ") + m + "\n"), dlog.flush()),
+                            env=dict(os.environ), data=DATA)
         for attempt in range(8):  # right after boot the system UI can still be settling (seen: "could not open the chat")
             try:
                 self.setup()
@@ -193,7 +244,7 @@ class Job:
         else:
             self.reason = "emulator setup failed"
             return
-        goals, fails = self.shard(), 0
+        goals, fails, idle, recovered = self.shard(), 0, 0, 0
         for g in goals:
             if time.time() + TASK_MAX_S > deadline:
                 self.reason = "time is up"
@@ -207,8 +258,17 @@ class Job:
                 break
             try:
                 self.ensure_proxy()
-                self.run_one(g)
+                row = self.run_one(g)
                 fails = 0
+                # A task that ends without any model call (seen: the app could not reach the proxy) wastes a goal:
+                # set up again after 3 in a row, give up after 6.
+                idle = idle + 1 if row["calls"] == 0 else 0
+                if idle >= 6:
+                    self.reason = "tasks end without model calls"
+                    break
+                if idle == 3:
+                    say("3 tasks without model calls: setting up again")
+                    self.drv.setup()
             except Exception:
                 fails += 1
                 dlog.write(traceback.format_exc())
@@ -217,6 +277,11 @@ class Job:
                     self.reason = "emulator keeps failing"
                     break
                 time.sleep(15)
+                if not self.drv.online():
+                    if recovered >= 2 or not self.recover():
+                        self.reason = "emulator lost"
+                        break
+                    recovered += 1
                 try:
                     self.drv.setup()
                 except Exception:
