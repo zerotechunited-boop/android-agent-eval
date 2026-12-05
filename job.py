@@ -7,7 +7,7 @@ repo variable COLLECT_STOP). Data goes to data/ and is uploaded to the private H
 the end:  <HF_USERNAME>/zero-performer-raw/gh/<RUN_ID>/<JOB>/.   python job.py --upload-only  just uploads.
 Console output: task id, status, seconds and cost per task, plus start and stop lines. Nothing from the screen.
 """
-import argparse, json, os, random, re, shutil, subprocess, sys, time, traceback, urllib.error, urllib.request
+import argparse, contextlib, json, os, random, re, shutil, subprocess, sys, time, traceback, urllib.error, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -180,14 +180,16 @@ class Job:
         dlog = open(DATA / "logs" / "driver.log", "a", encoding="utf-8")
         self.drv = driver.Driver(SERIAL, PORT, log=lambda m: (dlog.write(time.strftime("%H:%M:%S ") + m + "\n"), dlog.flush()),
                                  env=dict(os.environ), data=DATA)
-        for attempt in range(3):
+        for attempt in range(8):  # right after boot the system UI can still be settling (seen: "could not open the chat")
             try:
                 self.setup()
                 break
             except Exception:
                 dlog.write(traceback.format_exc())
                 say(f"setup failed, attempt {attempt + 1}")
-                time.sleep(20)
+                time.sleep(45)
+                with contextlib.suppress(Exception):
+                    self.drv.sh("input keyevent 4; input keyevent 3")
         else:
             self.reason = "emulator setup failed"
             return
