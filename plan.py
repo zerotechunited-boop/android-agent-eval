@@ -3,7 +3,7 @@ Skips the run (output skip=1) when another collect run is in progress, the HF ST
 USD is left of TOTAL_CAP (laptop_spend.json + every gh/<run>/<job>/spend.json on the raw HF dataset). Otherwise:
 job_budget = min(1.5, remaining / jobs); each job gets a different ~15-app shard (mixed categories) of the usable apps in
 the private HF dataset zero-performer-apks index.json, plus the built-in apps; goals are written per shard with Luna
-(reasoning low): single-app, 2-app and 3-app batches, 45/35/20% simple/moderate/hard, deduped against HF used_goals.txt.
+(reasoning low): single-app, 2-app and 3-app batches, 15/45/40% simple/moderate/hard, deduped against HF used_goals.txt.
 Writes plan_goals.jsonl (each goal has "job") and shards.json; GitHub outputs: skip, matrix, job_budget, run_id.
 """
 import json, os, random, sys, threading, time, urllib.request
@@ -122,7 +122,7 @@ def main():
         user = G.batch_prompt(chosen, goals, n, r).replace("Chrome is installed too", "Chrome and the built-in apps are installed too")
         if len(chosen) > 1:
             user += ("\nEvery goal (except clarify) must use ALL of these apps in one chain: " + ", ".join(a["app"] for a in chosen) +
-                     " (e.g. find something in the first, then use it in the next). \"app\" is the app it starts in. Keep the difficulty mix: a simple chain is about 1 action per app, a moderate one 2-3.")
+                     " (e.g. find something in the first, then use it in the next). \"app\" is the app it starts in. Keep the difficulty mix (mostly moderate and hard): a simple chain is about 1 action per app, a moderate one 2-3, and a hard one 4+ actions across the apps.")
         try:
             reply = teacher.teacher([{"role": "system", "content": G.SYSTEM}, {"role": "user", "content": user}],
                                     model=E("LUNA_MODEL"), effort="low", max_tokens=6000)
@@ -138,10 +138,10 @@ def main():
                     v.update(job=job, needs=names, apps_in_goal=size)
                     goals.append(v)
 
-    # per job: 50% of goals from single-app batches, 30% 2-app, 20% 3-app (batches of 12)
+    # per job: 30% of goals from single-app batches, 40% 2-app, 30% 3-app (batches of 12)
     tasks = []
     for j in range(JOBS):
-        for size, share in ((1, 0.5), (2, 0.3), (3, 0.2)):
+        for size, share in ((1, 0.3), (2, 0.4), (3, 0.3)):
             k = max(1, round(PER_JOB * share / 12))
             tasks += [(j, size, 12)] * k
     with ThreadPoolExecutor(8) as ex:
