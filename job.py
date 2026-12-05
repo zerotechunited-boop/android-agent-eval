@@ -51,7 +51,7 @@ class Job:
         if not DATA.exists():
             return False
         s = self.status()
-        for attempt in range(4):
+        for attempt in range(6):  # 20 jobs share one HF repo: back off on rate limits
             try:
                 self.hf.create_repo(self.repo, repo_type="dataset", private=True, exist_ok=True)
                 self.hf.upload_folder(repo_id=self.repo, repo_type="dataset", folder_path=str(DATA),
@@ -62,7 +62,7 @@ class Job:
                 return True
             except Exception as x:
                 say(f"upload failed ({type(x).__name__}), retry {attempt + 1}")
-                time.sleep(20 * (attempt + 1))
+                time.sleep(30 * (attempt + 1) + random.random() * 30)
         return False
 
     def stop_requested(self):
