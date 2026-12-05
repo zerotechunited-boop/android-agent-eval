@@ -16,8 +16,10 @@ HERE = Path(__file__).resolve().parent
 DATA = HERE / "data"
 PORT, SERIAL = 8081, "emulator-5554"  # emulator i: port PORT + i, serial emulator-<5554 + 2i>
 EMU_RAM, EMU_CORES = {1: 3072, 2: 2560}, {1: 3, 2: 2}  # per emulator, by emulators per runner (collect.yml uses the same)
-ENV_KEYS = ["AZURE_BASE_URL", "AZURE_API_KEY", "LUNA_BASE_URL", "LUNA_API_KEY", "LUNA_MODEL", "TERRA_MODEL", "LUNA_PRICE",
-            "TERRA_PRICE", "LUNA_PLAN_EFFORT", "LUNA_ACT_EFFORT", "TERRA_PLAN_EFFORT", "TERRA_ACT_EFFORT", "TERRA_LOOK_EFFORT"]
+ENV_KEYS = ["AZURE_BASE_URL", "AZURE_API_KEY", "LUNA_BASE_URL", "LUNA_API_KEY",
+            "BACKUP_LUNA_BASE_URL", "BACKUP_LUNA_API_KEY", "LUNA_MODEL", "TERRA_MODEL", "LUNA_PRICE",
+            "TERRA_PRICE", "LUNA_PLAN_EFFORT", "LUNA_ACT_EFFORT", "TERRA_PLAN_EFFORT", "TERRA_ACT_EFFORT",
+            "TERRA_LOOK_EFFORT", "TERRA_FALLBACK_STUCK_EFFORT"]
 TASK_MAX_S = 600  # a task never takes longer (driver timeout 480 s + stop wait 90 s + cleanup): no new task this close to the end
 UPLOAD_EVERY = 15
 BUDGET_MARGIN = 0.08  # USD left in the job budget below which no new task starts (a hard task can cost this much)
