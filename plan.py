@@ -106,9 +106,14 @@ def main():
     def batch(args):
         job, size, n = args
         r = random.Random(f"{run_id}-{job}-{size}-{n}-{len(goals)}")
-        pool = [{"app": a["name"], "can": a.get("can") or a["category"]} for a in sh[job]] + builtin
-        chosen = r.sample(pool, min(size, len(pool)))
+        mine = [{"app": a["name"], "can": a.get("can") or a["category"]} for a in sh[job]]
+        first = r.sample(mine or builtin, 1)  # every batch uses at least one shard app; partners mostly shard apps too
+        rest = [a for a in (mine if r.random() < 0.7 else mine + builtin) if a["app"] != first[0]["app"]] or builtin
+        chosen = first + r.sample(rest, min(size - 1, len(rest)))
         user = G.batch_prompt(chosen, goals, n, r).replace("Chrome is installed too", "Chrome and the built-in apps are installed too")
+        if len(chosen) > 1:
+            user += ("\nEvery goal (except clarify) must use ALL of these apps in one chain: " + ", ".join(a["app"] for a in chosen) +
+                     " (e.g. find something in the first, then use it in the next). \"app\" is the app it starts in. Keep the difficulty mix: a simple chain is about 1 action per app, a moderate one 2-3.")
         try:
             reply = teacher.teacher([{"role": "system", "content": G.SYSTEM}, {"role": "user", "content": user}],
                                     model=E("LUNA_MODEL"), effort="low", max_tokens=6000)
