@@ -1,50 +1,76 @@
 name: collect
-run-name: collect ${{ inputs.run_id }}
-
+run-name: collect ${{ inputs.run_id || 'scheduled' }}
 on:
+  schedule:
+    - cron: "0 */6 * * *"
   workflow_dispatch:
     inputs:
       jobs:
         description: parallel jobs (one emulator each)
-        default: "2"
+        default: "20"
         required: true
       run_id:
         description: run id (letters, digits, _)
         required: true
       minutes:
         description: minutes of tasks per job
-        default: "25"
-        required: true
-      job_budget:
-        description: USD budget per job
-        default: "0.5"
+        default: "315"
         required: true
       emus:
         description: emulators per job (1 or 2)
         default: "1"
         required: false
-      goals:
-        description: goals file in the repo
-        default: goals.jsonl
+      force:
+        description: "1 = run even if another collect run is in progress"
+        default: "0"
         required: false
-
 permissions:
   contents: read
   actions: read
-
 jobs:
   plan:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
+      skip: ${{ steps.m.outputs.skip }}
+      job_budget: ${{ steps.m.outputs.job_budget }}
+      run_id: ${{ steps.m.outputs.run_id }}
+    env:
+      AZURE_BASE_URL: ${{ secrets.AZURE_BASE_URL }}
+      AZURE_API_KEY: ${{ secrets.AZURE_API_KEY }}
+      LUNA_BASE_URL: ${{ secrets.LUNA_BASE_URL }}
+      LUNA_API_KEY: ${{ secrets.LUNA_API_KEY }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      HF_USERNAME: ${{ secrets.HF_USERNAME }}
+      LUNA_MODEL: ${{ secrets.LUNA_MODEL }}
+      TERRA_MODEL: ${{ secrets.TERRA_MODEL }}
+      LUNA_PRICE: ${{ secrets.LUNA_PRICE }}
+      TERRA_PRICE: ${{ secrets.TERRA_PRICE }}
+      GH_API_TOKEN: ${{ github.token }}
+      JOBS: ${{ inputs.jobs || '20' }}
+      RUN_ID: ${{ inputs.run_id }}
+      FORCE: ${{ inputs.force || '0' }}
+      PYTHONUTF8: "1"
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q "openai>=1.60" "huggingface_hub==0.36.2"
       - id: m
-        env:
-          JOBS: ${{ inputs.jobs }}
-        run: python3 -c 'import json, os; print("matrix=" + json.dumps(list(range(int(os.environ["JOBS"])))))' >> "$GITHUB_OUTPUT"
-
+        run: python plan.py
+      - uses: actions/upload-artifact@v4
+        if: steps.m.outputs.skip == '0'
+        with:
+          name: plan
+          path: |
+            plan_goals.jsonl
+            shards.json
+          retention-days: 3
   collect:
     needs: plan
+    if: needs.plan.outputs.skip == '0'
     runs-on: ubuntu-latest
     timeout-minutes: 355
     strategy:
@@ -70,16 +96,18 @@ jobs:
       TERRA_LOOK_EFFORT: ${{ secrets.TERRA_LOOK_EFFORT }}
       GH_API_TOKEN: ${{ github.token }}
       JOB: ${{ matrix.job }}
-      JOBS: ${{ inputs.jobs }}
-      RUN_ID: ${{ inputs.run_id }}
-      MINUTES: ${{ inputs.minutes }}
-      JOB_BUDGET: ${{ inputs.job_budget }}
+      JOBS: ${{ inputs.jobs || '20' }}
+      RUN_ID: ${{ needs.plan.outputs.run_id }}
+      MINUTES: ${{ inputs.minutes || '315' }}
+      JOB_BUDGET: ${{ needs.plan.outputs.job_budget }}
       EMUS: ${{ inputs.emus || '1' }}
-      GOALS_FILE: ${{ inputs.goals || 'goals.jsonl' }}
+      GOALS_FILE: plan_goals.jsonl
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
-
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -102,7 +130,7 @@ jobs:
           arch: x86_64
           ram-size: ${{ inputs.emus == '2' && '2560M' || '3072M' }}
           cores: ${{ inputs.emus == '2' && '2' || '3' }}
-          disk-size: 8G
+          disk-size: 10G
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
           disable-animations: true
           script: python job.py
@@ -119,7 +147,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: data-${{ inputs.run_id }}-${{ matrix.job }}
+          name: data-${{ needs.plan.outputs.run_id }}-${{ matrix.job }}
           path: data-*.tgz.enc
           retention-days: 7
           if-no-files-found: ignore
