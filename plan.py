@@ -17,14 +17,16 @@ import goals as G  # noqa: E402
 import proxy  # noqa: E402
 
 E = os.environ.get
-TOTAL_CAP, MIN_LEFT, MAX_JOB = float(E("TOTAL_CAP", "100")), 2.0, 1.5
+TOTAL_CAP, MIN_LEFT, MAX_JOB = float(E("TOTAL_CAP", "92")), 2.0, 1.5
 JOBS, SHARD, PER_JOB = int(E("JOBS") or "20"), 15, int(E("GOALS_PER_JOB", "72"))
 INSTALL_GB, INSTALLED_PER_APK = float(E("SHARD_INSTALL_GB", "6")), 2.5  # emulator disk is 10 GB; installed size ~2.5x the APK splits
 RAW = f"{E('HF_USERNAME')}/zero-performer-raw"
 APKS = f"{E('HF_USERNAME')}/zero-performer-apks"
-BUILTIN = {"Chrome", "Clock", "Calendar", "Contacts", "Files", "Settings", "Camera", "Photos", "Maps", "YouTube", "Google"}
+BUILTIN = {"Chrome", "Clock", "Calendar", "Contacts", "Files", "Settings", "Camera", "Photos", "Maps", "YouTube", "Google",
+           "Messages", "Phone", "YT Music"}
 EXTRA_RULES = ("Use only features that work without logging in (guest mode, skip, 'continue without account'). "
-               "For 2 or 3 listed apps, each goal must use all of them in one chain (read in one, act in the next).")
+               "Prefer realistic, out-of-the-box daily productivity and professional workflows: filling non-login web forms/calculators/converters in Chrome, using Find in page and multiple tabs efficiently, and combining Chrome with mobile utility/office/finance/reference/note apps. "
+               "For 2 or 3 listed apps, each goal must use all of them in one chain (read in one, transform/calculate/compare/record in the next).")
 
 
 def out(**kv):
@@ -116,13 +118,19 @@ def main():
         job, size, n = args
         r = random.Random(f"{run_id}-{job}-{size}-{n}-{len(goals)}")
         mine = [{"app": a["name"], "can": a.get("can") or a["category"]} for a in sh[job]]
-        first = r.sample(mine or builtin, 1)  # every batch uses at least one shard app; partners mostly shard apps too
-        rest = [a for a in (mine if r.random() < 0.7 else mine + builtin) if a["app"] != first[0]["app"]] or builtin
-        chosen = first + r.sample(rest, min(size - 1, len(rest)))
+        first = r.sample(mine or builtin, 1)  # every batch uses at least one shard app; bias multi-app chains toward Chrome + daily/productivity apps
+        if size >= 2 and r.random() < 0.45:
+            chrome = next((a for a in builtin if a["app"] == "Chrome"), None)
+            extra = [a for a in mine if a["app"] != first[0]["app"]] + [a for a in builtin if a["app"] != first[0]["app"] and a["app"] != "Chrome"]
+            rest_pick = ([chrome] if chrome and first[0]["app"] != "Chrome" else []) + r.sample(extra, max(0, min(size - 2, len(extra))))
+            chosen = first + rest_pick
+        else:
+            rest = [a for a in (mine if r.random() < 0.6 else mine + builtin) if a["app"] != first[0]["app"]] or builtin
+            chosen = first + r.sample(rest, min(size - 1, len(rest)))
         user = G.batch_prompt(chosen, goals, n, r).replace("Chrome is installed too", "Chrome and the built-in apps are installed too")
         if len(chosen) > 1:
             user += ("\nEvery goal (except clarify) must use ALL of these apps in one chain: " + ", ".join(a["app"] for a in chosen) +
-                     " (e.g. find something in the first, then use it in the next). \"app\" is the app it starts in. Keep the difficulty mix (mostly moderate and hard): a simple chain is about 1 action per app, a moderate one 2-3, and a hard one 4+ actions across the apps.")
+                     " (e.g. look up/fill a web form in Chrome or read from one utility app, then compute/save/compare in the next). \"app\" is the app it starts in. Keep simple -> moderate -> hard generalization mix (mostly moderate and hard): a simple chain is ~1 action per app, moderate 2-3, hard 4+ actions.")
         try:
             reply = teacher.teacher([{"role": "system", "content": G.SYSTEM}, {"role": "user", "content": user}],
                                     model=E("LUNA_MODEL"), effort="low", max_tokens=6000)
@@ -138,10 +146,10 @@ def main():
                     v.update(job=job, needs=names, apps_in_goal=size)
                     goals.append(v)
 
-    # per job: 30% of goals from single-app batches, 40% 2-app, 30% 3-app (batches of 12)
+    # per job: 20% single-app, 40% 2-app, 40% 3-app (batches of 12)
     tasks = []
     for j in range(JOBS):
-        for size, share in ((1, 0.3), (2, 0.4), (3, 0.3)):
+        for size, share in ((1, 0.2), (2, 0.4), (3, 0.4)):
             k = max(1, round(PER_JOB * share / 12))
             tasks += [(j, size, 12)] * k
     with ThreadPoolExecutor(8) as ex:
