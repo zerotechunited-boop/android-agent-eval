@@ -158,11 +158,44 @@ class Job:
         urllib.request.urlopen(req, timeout=10).read()
 
     # ---- emulators
+    def shard_apps(self):
+        """This job's shard from shards.json (plan job) -> index.json rows; the APK splits are downloaded once."""
+        p = HERE / "shards.json"
+        if not p.exists():
+            return []
+        from huggingface_hub import snapshot_download
+        pkgs = json.loads(p.read_text("utf-8")).get(str(self.a.job), [])
+        repo = f"{os.environ['HF_USERNAME']}/zero-performer-apks"
+        if not (HERE / "shard_apks").exists():
+            snapshot_download(repo, repo_type="dataset", token=os.environ["HF_TOKEN"], local_dir=str(HERE / "shard_apks"),
+                              allow_patterns=["index.json"] + [f"apks/{k}/*" for k in pkgs])
+        index = {r["pkg"]: r for r in json.loads((HERE / "shard_apks" / "index.json").read_text("utf-8"))}
+        return [index[k] for k in pkgs if k in index]
+
+    def install_shard(self, e):
+        """adb install-multiple every shard app on this emulator; failures are skipped."""
+        import driver
+        ok = 0
+        for r in self.shard_apps():
+            files = sorted(str(f) for f in (HERE / "shard_apks" / "apks" / r["pkg"]).glob("*.apk"))
+            if not files:
+                continue
+            p = subprocess.run([driver.ADB, "-s", e["serial"], "install-multiple", "-r", "-g", *files],
+                               capture_output=True, text=True, timeout=600)
+            ok += "Success" in p.stdout
+            if "Success" not in p.stdout:
+                say(f"install {r['pkg']} failed: {(p.stdout + p.stderr).strip()[-120:]}")
+        say(f"emulator{e['tag']}: {ok} shard apps installed")
+
     def setup(self, e):
         e["drv"].setup()
+        try:
+            self.install_shard(e)
+        except Exception as ex:
+            say(f"shard install error: {type(ex).__name__}")
         if self.apps is None:
             launch, pkgs = e["drv"].installed()
-            apps = json.loads((HERE / "apps.json").read_text("utf-8"))
+            apps = json.loads((HERE / "apps.json").read_text("utf-8")) + [{"app": r["name"], "pkg": r["pkg"]} for r in self.shard_apps()]
             self.apps = {a["app"] for a in apps if a.get("pkg") in pkgs}
             (DATA / "emu.json").write_text(json.dumps({"apps": sorted(self.apps), "launcher_packages": launch}, indent=1), "utf-8")
             say(f"apps installed: {', '.join(sorted(self.apps))}")
@@ -213,7 +246,7 @@ class Job:
         """Goals of one job's shard (default: this job's) that use installed apps, in that job's run order."""
         job = self.a.job if job is None else job
         goals = [json.loads(l) for l in (HERE / self.a.goals).read_text("utf-8").splitlines() if l.strip()]
-        mine = [g for i, g in enumerate(goals) if i % self.a.jobs == job]
+        mine = [g for i, g in enumerate(goals) if g.get("job", i % self.a.jobs) == job]
         ok = [g for g in mine if (set(g.get("needs") or []) | {g["app"]}) <= self.apps and "{TEST_EMAIL}" not in g["goal"]]
         random.Random(f"gh-{self.a.run_id}-{job}").shuffle(ok)
         if not quiet:
