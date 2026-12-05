@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-LEVELS = ["none", "low", "medium", "high"]
+LEVELS = ["none", "low", "medium", "high", "xhigh"]
 TYPES = [("You plan phone tasks", "PLAN"), ("You control an Android phone", "ACT"), ("Is the step done?", "CHECK"),
          ("Tell the user the result", "REPORT"), ("This is a phone screenshot", "LOOK")]
 ESCALATE = ("screen unchanged", "failed", "back to an earlier screen")
@@ -34,6 +34,16 @@ class UpstreamError(Exception):
 
 class BudgetError(Exception):
     """The shared budget is used up (data/STOP exists or this call would pass BUDGET_USD)."""
+
+
+def quota_exhausted(e):
+    """True when an upstream failure means depleted credit, disabled key/subscription, or quota exhaustion."""
+    msg = str(e).lower()
+    if e.status in (401, 402, 403):
+        return True
+    if e.status == 429 and any(w in msg for w in ("insufficient_quota", "quota", "credit", "billing", "exceeded", "hard limit")):
+        return True
+    return any(w in msg for w in ("insufficient_quota", "out of credit", "billing", "subscription", "disabled"))
 
 
 def load_env(path):
@@ -75,14 +85,16 @@ def route(cfg, typ, user, difficulty):
     """-> (which model: 'luna' or 'terra', reasoning effort, reason)."""
     if typ == "PLAN":
         if "stuck at" in field(user, "Facts").lower():
-            return "terra", cfg("TERRA_PLAN_EFFORT"), "replan"
+            return "terra", cfg("TERRA_STUCK_EFFORT") or cfg("TERRA_PLAN_EFFORT"), "replan"
         if difficulty in ("moderate", "hard"):
             return "terra", cfg("TERRA_PLAN_EFFORT"), f"{difficulty} task"
         return "luna", cfg("LUNA_PLAN_EFFORT"), "plan"
     if typ == "ACT":
         last = field(user, "Last")
         if last.startswith("ERR") or any(p in last.lower() for p in ESCALATE):
-            return "terra", cfg("TERRA_ACT_EFFORT"), "escalated"
+            return "terra", cfg("TERRA_STUCK_EFFORT") or cfg("TERRA_ACT_EFFORT"), "escalated"
+        if str(cfg("TERRA_ALL_ACT")).lower() in ("1", "true", "yes"):
+            return "terra", cfg("TERRA_ACT_EFFORT"), "terra act"
         return "luna", cfg("LUNA_ACT_EFFORT"), "act"
     if typ == "LOOK":
         return "terra", cfg("TERRA_LOOK_EFFORT"), "look"
@@ -197,6 +209,7 @@ class Proxy:
         self.rejected = set()  # (model, effort) pairs a model refused
         self.clients = {}
         self.down = {}  # 'luna'/'terra' -> time until which its deployment counts as missing
+        self.using_backup_luna = False
 
     def cfg(self, key):
         return self.env.get(key) or DEFAULTS.get(key, "")
@@ -219,24 +232,46 @@ class Proxy:
     def max_price(self):  # reservations use the dearer model, since a call may fall back to it
         return max((self.cfg(k) for k in ("LUNA_PRICE", "TERRA_PRICE")), key=lambda p: cost(p, 1, 1))
 
+    def _fallback_effort(self, call, which, effort):
+        if which == "luna" and call.get("reason") in ("replan", "escalated", "hard task") and self.cfg("TERRA_FALLBACK_STUCK_EFFORT"):
+            return self.cfg("TERRA_FALLBACK_STUCK_EFFORT")
+        return effort
+
     def call_routed(self, call):
-        """call_upstream on call["which"] ('luna' or 'terra'). While that deployment is missing (a 404 DeploymentNotFound,
-        remembered for DOWN_S), the other model answers with the same effort. -> (reply dict, model used, its price)."""
+        """call_upstream on call["which"] ('luna' or 'terra'), failing over to backup Luna or the other model on
+        DeploymentNotFound / exhausted credits / auth / persistent 429. -> (reply dict, model used, its price)."""
         which, effort = call["which"], call["effort"]
         with self.lock:
             if time.time() < self.down.get(which, 0):
                 which = "terra" if which == "luna" else "luna"
-        for attempt in (0, 1):
+                effort = self._fallback_effort(call, which, effort)
+        for _ in range(3):
             call.update(which=which, model=self.cfg(MODELS[which]), effort=effort)
             try:
                 return self.call_upstream(call), call["model"], self.cfg(PRICES[which])
             except UpstreamError as e:
-                if attempt or e.status != 404 or "DeploymentNotFound" not in str(e):
+                missing = e.status == 404 and "DeploymentNotFound" in str(e)
+                dead = missing or e.status in (401, 402, 403, 429) or quota_exhausted(e)
+                if not dead:
                     raise
+                if which == "luna":
+                    with self.lock:
+                        can_backup = (not self.using_backup_luna and bool(self.env.get("BACKUP_LUNA_BASE_URL"))
+                                      and bool(self.env.get("BACKUP_LUNA_API_KEY")))
+                        if can_backup:
+                            self.using_backup_luna = True
+                    if can_backup:
+                        print(f"{self.name} luna: primary failed ({e.status}), switching to backup endpoint", flush=True)
+                        continue
                 with self.lock:
-                    self.down[which] = time.time() + DOWN_S
-                print(f"{self.name} {call['model']}: deployment not found, using the other model for {DOWN_S // 60} min", flush=True)
+                    if time.time() < self.down.get("terra" if which == "luna" else "luna", 0):
+                        raise
+                    self.down[which] = time.time() + (DOWN_S if missing else 86400)
+                print(f"{self.name} {call['model']}: {'deployment not found' if missing else f'unavailable ({e.status})'}, "
+                      f"using the other model", flush=True)
                 which = "terra" if which == "luna" else "luna"
+                effort = self._fallback_effort(call, which, effort)
+        raise UpstreamError(503, "all model endpoints exhausted")
 
     def teacher(self, messages, model=None, effort="low", max_tokens=8000):
         """One budgeted call outside the app loop (goal writing, judging) -> visible reply text. Not recorded in calls/.
@@ -259,12 +294,17 @@ class Proxy:
         # Endpoint by the model actually called (a fallback may switch it): LUNA_* / TERRA_* override AZURE_*.
         terra = call["model"] == self.env.get("TERRA_MODEL", "gpt-6.1-terra")
         p = "TERRA_" if terra else "LUNA_"
-        base = self.env.get(p + "BASE_URL") or self.env.get("AZURE_BASE_URL")
-        key = self.env.get(p + "API_KEY") or self.env.get("AZURE_API_KEY")
         with self.lock:
-            if (base, terra) not in self.clients:
-                self.clients[(base, terra)] = openai.OpenAI(base_url=base, api_key=key, max_retries=0, timeout=180)
-            client = self.clients[(base, terra)]
+            backup = (not terra) and self.using_backup_luna
+        if backup and self.env.get("BACKUP_LUNA_BASE_URL") and self.env.get("BACKUP_LUNA_API_KEY"):
+            base, key = self.env["BACKUP_LUNA_BASE_URL"], self.env["BACKUP_LUNA_API_KEY"]
+        else:
+            base = self.env.get(p + "BASE_URL") or self.env.get("AZURE_BASE_URL")
+            key = self.env.get(p + "API_KEY") or self.env.get("AZURE_API_KEY")
+        with self.lock:
+            if (base, key, terra) not in self.clients:
+                self.clients[(base, key, terra)] = openai.OpenAI(base_url=base, api_key=key, max_retries=0, timeout=180)
+            client = self.clients[(base, key, terra)]
         try:  # never temperature or max_tokens (Luna rejects max_tokens)
             r = client.chat.completions.create(model=call["model"], messages=call["messages"],
                                                max_completion_tokens=call["max_tokens"], reasoning_effort=call["effort"])
@@ -283,7 +323,8 @@ class Proxy:
             if (model, effort) not in self.rejected:
                 return effort
             i = LEVELS.index(effort) + 1 if effort in LEVELS else 0
-            return next((e for e in LEVELS[i:] if (model, e) not in self.rejected), effort)
+            return next((e for e in LEVELS[i:] if (model, e) not in self.rejected),
+                        "high" if effort == "xhigh" and (model, "high") not in self.rejected else effort)
 
     def call_upstream(self, call):
         """Backoff on 429/5xx/timeouts; on a 400 naming reasoning_effort, retry once with the next accepted level."""
@@ -300,7 +341,7 @@ class Proxy:
                     if nxt != call["effort"]:
                         call["effort"], moved = nxt, True
                         continue
-                if (e.status in (0, 429) or e.status >= 500) and attempt < len(self.waits):
+                if (e.status == 0 or e.status >= 500 or (e.status == 429 and not quota_exhausted(e))) and attempt < len(self.waits):
                     time.sleep(self.waits[attempt])
                     attempt += 1
                     continue
@@ -355,7 +396,7 @@ class Proxy:
         if rid is None:
             return 503, err("budget reached")
         call = {"type": typ, "which": which, "model": self.cfg(MODELS[which]), "effort": effort, "max_tokens": max_tokens,
-                "messages": msgs}
+                "messages": msgs, "reason": reason}
         t0, out, error, usd = time.time(), None, None, 0.0
         try:
             out, _, price = self.call_routed(call)
@@ -447,11 +488,16 @@ def main():
     ap.add_argument("--name", required=True, help="proxy name, used for data/calls/<name>.jsonl")
     ap.add_argument("--host", default="127.0.0.1", help="the emulator reaches the host's 127.0.0.1 as 10.0.2.2")
     ap.add_argument("--mock", action="store_true", help="no network: canned replies, zero cost")
+    ap.add_argument("--terra-act", action="store_true", help="route all ACT calls to Terra and use medium effort for PLAN/ACT/LOOK")
     a = ap.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9_-]+", a.name):
         ap.error("--name may only contain letters, digits, _ and -")
     env = dict(os.environ)
     env.update(load_env(HERE / ".env.local"))
+    if a.terra_act:
+        env["TERRA_ALL_ACT"] = "1"
+        env["TERRA_PLAN_EFFORT"] = env["TERRA_ACT_EFFORT"] = env["TERRA_LOOK_EFFORT"] = "medium"
+        env["TERRA_STUCK_EFFORT"] = "xhigh"
     if a.mock:
         env["LUNA_PRICE"] = env["TERRA_PRICE"] = "0,0"
     elif not env.get("AZURE_BASE_URL") or not env.get("AZURE_API_KEY"):
