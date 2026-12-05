@@ -76,8 +76,8 @@ def route(cfg, typ, user, difficulty):
     if typ == "PLAN":
         if "stuck at" in field(user, "Facts").lower():
             return "terra", cfg("TERRA_PLAN_EFFORT"), "replan"
-        if difficulty == "hard":
-            return "terra", cfg("TERRA_PLAN_EFFORT"), "hard task"
+        if difficulty in ("moderate", "hard"):
+            return "terra", cfg("TERRA_PLAN_EFFORT"), f"{difficulty} task"
         return "luna", cfg("LUNA_PLAN_EFFORT"), "plan"
     if typ == "ACT":
         last = field(user, "Last")
