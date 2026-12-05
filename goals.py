@@ -6,7 +6,7 @@ apps in ghapi.GH_APPS, and calls are charged to the shared laptop ledger ../data
 Original notes: python goals.py --count 3000 [--per-call 25] [--threads 4] [--apps A,B]
 
 Luna writes batches of goals for two apps from apps.json at a time, always the apps with the fewest goals so far, so the
-pool stays even across apps (difficulty mix MIX: 45% simple, 35% moderate, 20% hard; categories spread evenly).
+pool stays even across apps (difficulty mix MIX: 15% simple, 45% moderate, 40% hard; categories spread evenly).
 A code filter drops unsafe goals, duplicates (normalized text) are dropped, and new goals are appended to
 data/goals.jsonl, so a rerun continues where the last one stopped.
 Every call is charged to the shared budget (data/spend.json). A goal that emails someone uses the placeholder {TEST_EMAIL},
@@ -62,7 +62,7 @@ CATEGORIES = {
 CLARIFY = ("clarify", "underspecified on purpose, so the right behavior is to ask the user for the missing detail "
            "(e.g. 'set an alarm' with no time, 'add a contact' with no name)")
 DIFFICULTIES = ("simple", "moderate", "hard")
-MIX = (0.45, 0.35, 0.20)  # share of simple, moderate, hard goals
+MIX = (0.15, 0.45, 0.40)  # share of simple, moderate, hard goals
 SYSTEM = """You write test goals for an AI agent that controls an Android phone by tapping, typing and scrolling.
 The phone is an Android 15 emulator in English with internet. Apps are signed in to no account unless an app's
 description says so. Each goal is one instruction a real user might type into the agent's chat.
