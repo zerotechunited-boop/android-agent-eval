@@ -124,13 +124,34 @@ class Job:
         (DATA / "emu.json").write_text(json.dumps({"apps": sorted(self.apps), "launcher_packages": launch}, indent=1), "utf-8")
         say(f"apps installed: {', '.join(sorted(self.apps))}")
 
-    def shard(self):
+    def shard(self, job=None, quiet=False):
+        """Goals of one job's shard (default: this job's) that use installed apps, in that job's run order."""
+        job = self.a.job if job is None else job
         goals = [json.loads(l) for l in (HERE / "goals.jsonl").read_text("utf-8").splitlines() if l.strip()]
-        mine = [g for i, g in enumerate(goals) if i % self.a.jobs == self.a.job]
+        mine = [g for i, g in enumerate(goals) if i % self.a.jobs == job]
         ok = [g for g in mine if (set(g.get("needs") or []) | {g["app"]}) <= self.apps and "{TEST_EMAIL}" not in g["goal"]]
-        random.Random(self.name).shuffle(ok)
-        say(f"goals: {len(ok)} of {len(mine)} in this shard use installed apps")
+        random.Random(f"gh-{self.a.run_id}-{job}").shuffle(ok)
+        if not quiet:
+            say(f"goals: {len(ok)} of {len(mine)} in this shard use installed apps")
         return ok
+
+    def spare(self):
+        """After this job's shard: goals of the other shards (next job first), each from the END of its owner's run
+        order, so a job that runs out early helps the others without repeating what they run now (they start at the front)."""
+        for k in range(1, self.a.jobs):
+            yield from reversed(self.shard((self.a.job + k) % self.a.jobs, quiet=True))
+
+    def goals(self):
+        """This job's shard, then spare goals; a goal id runs at most once per job."""
+        seen = set()
+        for g in self.shard():
+            seen.add(g["id"])
+            yield g
+        say("shard used up: taking spare goals from other shards")
+        for g in self.spare():
+            if g["id"] not in seen:
+                seen.add(g["id"])
+                yield g
 
     def run_one(self, g):
         import driver
@@ -244,7 +265,7 @@ class Job:
         else:
             self.reason = "emulator setup failed"
             return
-        goals, fails, idle, recovered = self.shard(), 0, 0, 0
+        goals, fails, idle, recovered = self.goals(), 0, 0, 0
         for g in goals:
             if time.time() + TASK_MAX_S > deadline:
                 self.reason = "time is up"
@@ -278,7 +299,7 @@ class Job:
                     break
                 time.sleep(15)
                 if not self.drv.online():
-                    if recovered >= 2 or not self.recover():
+                    if recovered >= 5 or not self.recover():  # seen: the emulator hangs every 30-90 min
                         self.reason = "emulator lost"
                         break
                     recovered += 1
@@ -289,7 +310,7 @@ class Job:
             if self.since_upload >= UPLOAD_EVERY:
                 self.upload()
         else:
-            self.reason = "shard used up"
+            self.reason = "all goals used up"
         say(f"stopping: {self.reason}; {self.done} tasks, ${budget.spent():.4f}")
 
 
