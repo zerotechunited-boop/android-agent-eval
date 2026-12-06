@@ -20,7 +20,7 @@ import task_round as TR  # noqa: E402
 E = os.environ.get
 TOTAL_CAP, JUDGE_RESERVE = float(E("TOTAL_CAP", "92")), float(E("JUDGE_RESERVE", "10.0"))
 MIN_LEFT, MAX_JOB, MAX_RUN_USD = float(E("MIN_LEFT", "6.0")), float(E("MAX_JOB", "1.5")), float(E("MAX_RUN_USD", "15.0"))
-JOBS, SHARD, PER_JOB = int(E("JOBS") or "20"), int(E("SHARD_SIZE", "16")), int(E("GOALS_PER_JOB", "220"))
+JOBS, SHARD, PER_JOB = int(E("JOBS") or "20"), int(E("SHARD_SIZE", "16")), int(E("GOALS_PER_JOB", "180"))
 INSTALL_GB, INSTALLED_PER_APK = float(E("SHARD_INSTALL_GB", "6")), 2.5  # emulator disk is 10 GB; installed size ~2.5x the APK splits
 RAW = f"{E('HF_USERNAME')}/zero-performer-raw"
 APKS = f"{E('HF_USERNAME')}/zero-performer-apks"
