@@ -249,7 +249,9 @@ class Proxy:
                 which = "terra" if which == "luna" else "luna"
                 effort = self._fallback_effort(call, which, effort)
         for _ in range(3):
-            call.update(which=which, model=self.cfg(MODELS[which]), effort=effort)
+            with self.lock:
+                backup_snapshot = self.using_backup_luna if which == "luna" else False
+            call.update(which=which, model=self.cfg(MODELS[which]), effort=effort, using_backup=backup_snapshot)
             try:
                 return self.call_upstream(call), call["model"], self.cfg(PRICES[which])
             except UpstreamError as e:
@@ -258,13 +260,13 @@ class Proxy:
                 if not dead:
                     raise
                 if which == "luna":
-                    with self.lock:
-                        can_backup = (not self.using_backup_luna and bool(self.env.get("BACKUP_LUNA_BASE_URL"))
-                                      and bool(self.env.get("BACKUP_LUNA_API_KEY")))
-                        if can_backup:
+                    has_backup = bool(self.env.get("BACKUP_LUNA_BASE_URL")) and bool(self.env.get("BACKUP_LUNA_API_KEY"))
+                    if has_backup and not backup_snapshot:
+                        with self.lock:
+                            first = not self.using_backup_luna
                             self.using_backup_luna = True
-                    if can_backup:
-                        print(f"{self.name} luna: primary failed ({e.status}), switching to backup endpoint", flush=True)
+                        if first:
+                            print(f"{self.name} luna: primary failed ({e.status}), switching to backup endpoint", flush=True)
                         continue
                 with self.lock:
                     if time.time() < self.down.get("terra" if which == "luna" else "luna", 0):
@@ -298,7 +300,7 @@ class Proxy:
         terra = call["model"] == self.env.get("TERRA_MODEL", "gpt-6.1-terra")
         p = "TERRA_" if terra else "LUNA_"
         with self.lock:
-            backup = (not terra) and self.using_backup_luna
+            backup = (not terra) and call.get("using_backup", self.using_backup_luna)
         if backup and self.env.get("BACKUP_LUNA_BASE_URL") and self.env.get("BACKUP_LUNA_API_KEY"):
             base, key = self.env["BACKUP_LUNA_BASE_URL"], self.env["BACKUP_LUNA_API_KEY"]
         else:
