@@ -530,11 +530,14 @@ def main():
     ap.add_argument("--host", default="127.0.0.1", help="the emulator reaches the host's 127.0.0.1 as 10.0.2.2")
     ap.add_argument("--mock", action="store_true", help="no network: canned replies, zero cost")
     ap.add_argument("--terra-act", action="store_true", help="route all ACT calls to Terra and use medium effort for PLAN/ACT/LOOK")
+    ap.add_argument("--budget", type=float, default=None, help="override BUDGET_USD from .env.local")
     a = ap.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9_-]+", a.name):
         ap.error("--name may only contain letters, digits, _ and -")
     env = dict(os.environ)
     env.update(load_env(HERE / ".env.local"))
+    if a.budget is not None:
+        env["BUDGET_USD"] = str(a.budget)
     if a.terra_act:
         env["TERRA_ALL_ACT"] = "1"
         env["TERRA_PLAN_EFFORT"] = env["TERRA_ACT_EFFORT"] = env["TERRA_LOOK_EFFORT"] = "medium"
