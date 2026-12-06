@@ -15,17 +15,41 @@ DATA = HERE / "data"
 sys.path.insert(0, str(HERE))
 import goals as G  # noqa: E402
 import proxy  # noqa: E402
+import task_round as TR  # noqa: E402
 
 E = os.environ.get
-TOTAL_CAP, MIN_LEFT, MAX_JOB = float(E("TOTAL_CAP", "92")), 2.0, 1.5
-JOBS, SHARD, PER_JOB = int(E("JOBS") or "20"), 15, int(E("GOALS_PER_JOB", "72"))
+TOTAL_CAP, JUDGE_RESERVE = float(E("TOTAL_CAP", "92")), float(E("JUDGE_RESERVE", "10.0"))
+MIN_LEFT, MAX_JOB, MAX_RUN_USD = float(E("MIN_LEFT", "6.0")), float(E("MAX_JOB", "1.5")), float(E("MAX_RUN_USD", "15.0"))
+JOBS, SHARD, PER_JOB = int(E("JOBS") or "20"), int(E("SHARD_SIZE", "16")), int(E("GOALS_PER_JOB", "220"))
 INSTALL_GB, INSTALLED_PER_APK = float(E("SHARD_INSTALL_GB", "6")), 2.5  # emulator disk is 10 GB; installed size ~2.5x the APK splits
 RAW = f"{E('HF_USERNAME')}/zero-performer-raw"
 APKS = f"{E('HF_USERNAME')}/zero-performer-apks"
 BUILTIN = {"Chrome", "Clock", "Calendar", "Contacts", "Files", "Settings", "Camera", "Photos", "Maps", "YouTube", "Google",
            "Messages", "Phone", "YT Music"}
+CURATED_BASE_NON_BUILTIN = {
+    "AccuWeather", "Airbnb", "Arts & Culture", "BBC News", "Calculator", "Cricbuzz", "Docs", "ESPN",
+    "Google Earth", "Google News", "Habits", "IMDb", "Keep", "Merriam-Webster", "Myntra", "Play Books",
+    "Shazam", "Snapseed", "Speedtest", "Tasks", "Tasty", "The Weather Channel", "Translate", "Tripadvisor",
+    "Unit Converter", "VLC", "Wikipedia", "Yahoo Finance",
+}
+CHAIN_PACKS = (
+    ("Calculator", "Unit Converter", "Wikipedia", "Keep"),
+    ("Calculator", "Unit Converter", "Docs", "Translate"),
+    ("Calculator", "Wikipedia", "Keep", "Tasks"),
+    ("Unit Converter", "Wikipedia", "Keep", "Docs"),
+)
+PRIORITY_UNDER_COVERED = {
+    "Water Reminder", "Water Reminder - Remind Drink ", "Zip Extractor - UnZIP & UnRAR", "AZIP Master: ZIP / RAR, Unzip",
+    "Simple notepad notes", "QR & Barcode Scanner", "QR Scanner・Barcode Scanner App", "Perplexity", "Udemy",
+    "Booking.com", "Headspace", "Money Tracker-Expense & Budget", "Prime Video", "Flipkart", "HERE WeGo", "AP News",
+    "Currency converter offline", "Organic Maps", "Agoda", "Blinkit", "Reuters", "OneNote", "Word",
+    "AccuWeather", "ESPN", "Tasks", "Netflix", "Play Books", "Myntra", "The Weather Channel", "Yahoo Finance",
+    "Merriam-Webster", "Snapseed", "Habits", "Speedtest", "BBC News", "Google News", "VLC",
+}
 EXTRA_RULES = ("Use only features that work without logging in (guest mode, skip, 'continue without account'). "
-               "Prefer realistic, out-of-the-box daily productivity and professional workflows: filling non-login web forms/calculators/converters in Chrome, using Find in page and multiple tabs efficiently, and combining Chrome with mobile utility/office/finance/reference/note apps. "
+               "Cover key performer skills: (1) realistic out-of-the-box Chrome workflows (non-login forms/calculators/converters, Find in page, multi-tab comparison) chained with mobile productivity/utility/office/finance/reference/note apps; "
+               "(2) horizontal swiping (scroll left/right across tabs, carousels, calendars, photos), notification shade checks, deep scroll_find, and settings_toggle; "
+               "(3) onboarding/permission dialog recovery (guest mode / skip / Device files only). "
                "For 2 or 3 listed apps, each goal must use all of them in one chain (read in one, transform/calculate/compare/record in the next).")
 
 
@@ -50,38 +74,90 @@ def busy():
 
 def spend(api):
     from huggingface_hub import hf_hub_download
-    total = 0.0
     files = [f for f in api.list_repo_files(RAW, repo_type="dataset")
              if f == "laptop_spend.json" or (f.startswith("gh/") and f.endswith("/spend.json"))]
-    for f in files:
+
+    def read_one(f):
         try:
-            total += float(json.loads(Path(hf_hub_download(RAW, f, repo_type="dataset", token=E("HF_TOKEN"))).read_text()).get("spent_usd", 0))
+            p = hf_hub_download(RAW, f, repo_type="dataset", token=E("HF_TOKEN"))
+            return float(json.loads(Path(p).read_text("utf-8")).get("spent_usd", 0))
         except Exception:
-            pass
-    return total
+            return 0.0
+
+    with ThreadPoolExecutor(8) as ex:
+        return sum(ex.map(read_one, files))
 
 
 def shards(apps, jobs, rng):
-    """Category round-robin list, each job a window starting at a different offset -> mixed, different shards."""
-    by = {}
-    for a in sorted(apps, key=lambda a: rng.random()):
-        by.setdefault(a["category"], []).append(a)
-    mixed, cats = [], list(by.values())
-    while any(cats):
-        for c in cats:
-            if c:
-                mixed.append(c.pop())
-    n = len(mixed)
-    k = min(SHARD, n)
-    def cap(shard):  # keep the shard's installs under INSTALL_GB: skip apps that do not fit, smaller ones later may
-        out, used = [], 0.0
-        for a in shard:
-            mb = float(a.get("size_mb") or 0) * INSTALLED_PER_APK
-            if used + mb <= INSTALL_GB * 1000:
-                out.append(a)
-                used += mb
+    """Category round-robin prioritizing under-covered apps, plus rotating 4-app chain anchors per job under INSTALL_GB."""
+    by_name = {a["name"]: a for a in apps}
+    prio, rest = {}, {}
+    for a in sorted(apps, key=lambda x: rng.random()):
+        dst = prio if a["name"] in PRIORITY_UNDER_COVERED else rest
+        dst.setdefault(a["category"], []).append(a)
+
+    def weave(groups):
+        out, cols = [], list(groups.values())
+        while any(cols):
+            for c in cols:
+                if c:
+                    out.append(c.pop())
         return out
-    return [cap([mixed[((j * n) // jobs + i) % n] for i in range(k)]) for j in range(jobs)] if n else [[] for _ in range(jobs)]
+
+    mixed = weave(prio) + weave(rest)
+    n = len(mixed)
+    out_shards = []
+    for j in range(jobs):
+        pack = [by_name[name] for name in CHAIN_PACKS[j % len(CHAIN_PACKS)] if name in by_name]
+        start = (j * n) // max(1, jobs) if n else 0
+        ordered = pack + [mixed[(start + i) % n] for i in range(n)]
+        shard, used_mb, seen_pkg = [], 0.0, set()
+        for a in ordered:
+            pkg = a.get("pkg")
+            if pkg in seen_pkg:
+                continue
+            mb = float(a.get("size_mb") or 0) * INSTALLED_PER_APK
+            if used_mb + mb <= INSTALL_GB * 1000:
+                shard.append(a)
+                used_mb += mb
+                seen_pkg.add(pkg)
+                if len(shard) >= SHARD:
+                    break
+        out_shards.append(shard)
+    return out_shards
+
+
+def _assign_curated_goals(builtin, usable, sh, idx_path, used, per_job, jobs, rng):
+    """Build verified offline gap goals from task_round.py (excluding signed-in laptop tasks) and assign to eligible shards."""
+    base_apps = builtin + [
+        {"app": r["name"], "pkg": r["pkg"], "can": r.get("can") or r["category"]}
+        for r in usable
+        if r["name"] in CURATED_BASE_NON_BUILTIN and r["name"] not in BUILTIN
+    ]
+    res = TR.build_round(apps=base_apps, existing_paths=[], seed=rng.randint(1, 10**6), index_path=idx_path)
+    pool = [g for g in res["goals"] if g.get("bucket") != "laptop_signed_in"] + list(res["extra_goals"])
+    rng.shuffle(pool)
+
+    job_app_names = [BUILTIN | {a["name"] for a in s} for s in sh]
+    curated, counts = [], [0] * jobs
+    cap_per_job = max(1, per_job // 2)
+    for g in pool:
+        if "{TEST_EMAIL}" in g.get("goal", ""):
+            continue
+        nrm = G.norm(g["goal"])
+        if nrm in used:
+            continue
+        req = set(g.get("needs") or []) | {g["app"]}
+        elig = [j for j in range(jobs) if counts[j] < cap_per_job and req <= job_app_names[j]]
+        if not elig:
+            continue
+        j = min(elig, key=lambda idx: (counts[idx], rng.random()))
+        used.add(nrm)
+        row = dict(g)
+        row.update(job=j, needs=sorted(req), apps_in_goal=len(req))
+        curated.append(row)
+        counts[j] += 1
+    return curated, counts
 
 
 def main():
@@ -92,12 +168,18 @@ def main():
         return out(skip=1, matrix="[]", job_budget=0, run_id=run_id, reason=f"{b}_collect_runs_busy")
     if api.file_exists(RAW, "STOP", repo_type="dataset"):
         return out(skip=1, matrix="[]", job_budget=0, run_id=run_id, reason="HF_STOP")
-    left = TOTAL_CAP - spend(api)
+    spent_total = spend(api)
+    left = TOTAL_CAP - spent_total - JUDGE_RESERVE
     if left < MIN_LEFT:
-        return out(skip=1, matrix="[]", job_budget=0, run_id=run_id, reason=f"only_{left:.2f}_USD_left")
-    job_budget = round(min(MAX_JOB, (left - 0.3) / JOBS), 3)  # 0.3: this plan's goal writing
+        return out(skip=1, matrix="[]", job_budget=0, run_id=run_id,
+                   reason=f"only_{left:.2f}_USD_left_before_judge_reserve")
+    run_cap = min(left, MAX_RUN_USD)
+    plan_pad = min(0.35, run_cap * 0.1)
+    job_budget = round(min(MAX_JOB, max(0.05, (run_cap - plan_pad) / JOBS)), 3)  # reserve plan goal writing + judge reserve
+    idx_local = None
     try:
-        index = json.loads(Path(hf_hub_download(APKS, "index.json", repo_type="dataset", token=E("HF_TOKEN"))).read_text("utf-8"))
+        idx_local = hf_hub_download(APKS, "index.json", repo_type="dataset", token=E("HF_TOKEN"))
+        index = json.loads(Path(idx_local).read_text("utf-8"))
     except Exception:
         index = []
     usable = [a for a in index if a.get("ok") and a.get("usable_without_login")]
@@ -109,10 +191,12 @@ def main():
     except Exception:
         used = set()
     DATA.mkdir(exist_ok=True)
+    curated_goals, job_counts = _assign_curated_goals(builtin, usable, sh, idx_local, used, PER_JOB, JOBS, rng)
     os.environ.update(BUDGET_USD="1.0", PERF_DATA=str(DATA))
     teacher = proxy.Proxy("plan", DATA, dict(os.environ))
-    lock, goals = threading.Lock(), []
-    G.SYSTEM = G.SYSTEM.replace("Hard rules:\n", "Hard rules:\n- " + EXTRA_RULES + "\n")
+    lock, goals = threading.Lock(), list(curated_goals)
+    if EXTRA_RULES not in G.SYSTEM:
+        G.SYSTEM = G.SYSTEM.replace("Hard rules:\n", "Hard rules:\n- " + EXTRA_RULES + "\n")
 
     def batch(args):
         job, size, n = args
@@ -127,7 +211,9 @@ def main():
         else:
             rest = [a for a in (mine if r.random() < 0.6 else mine + builtin) if a["app"] != first[0]["app"]] or builtin
             chosen = first + r.sample(rest, min(size - 1, len(rest)))
-        user = G.batch_prompt(chosen, goals, n, r).replace("Chrome is installed too", "Chrome and the built-in apps are installed too")
+        with lock:
+            snap = list(goals)
+        user = G.batch_prompt(chosen, snap, n, r).replace("Chrome is installed too", "Chrome and the built-in apps are installed too")
         if len(chosen) > 1:
             user += ("\nEvery goal (except clarify) must use ALL of these apps in one chain: " + ", ".join(a["app"] for a in chosen) +
                      " (e.g. look up/fill a web form in Chrome or read from one utility app, then compute/save/compare in the next). \"app\" is the app it starts in. Keep simple -> moderate -> hard generalization mix (mostly moderate and hard): a simple chain is ~1 action per app, moderate 2-3, hard 4+ actions.")
@@ -146,26 +232,30 @@ def main():
                     v.update(job=job, needs=names, apps_in_goal=size)
                     goals.append(v)
 
-    # per job: 20% single-app, 40% 2-app, 40% 3-app (batches of 12)
+    # fill each job from curated_count[j] up to PER_JOB: 20% single-app, 40% 2-app, 40% 3-app (batches of 12)
     tasks = []
     for j in range(JOBS):
+        rem = max(0, PER_JOB - job_counts[j])
+        if not rem:
+            continue
         for size, share in ((1, 0.2), (2, 0.4), (3, 0.4)):
-            k = max(1, round(PER_JOB * share / 12))
+            k = max(1, round(rem * share / 12))
             tasks += [(j, size, 12)] * k
-    with ThreadPoolExecutor(8) as ex:
+    with ThreadPoolExecutor(10) as ex:
         list(ex.map(batch, tasks))
     (HERE / "plan_goals.jsonl").write_text("".join(json.dumps(g, ensure_ascii=False) + "\n" for g in goals), "utf-8")
     (HERE / "shards.json").write_text(json.dumps({str(j): [a["pkg"] for a in s] for j, s in enumerate(sh)}), "utf-8")
     spent = round(teacher.budget.spent(), 5)
     if E("DRY") == "1":
-        print(f"DRY: {len(goals)} goals, spend ${spent}"); return out(skip=0, matrix=json.dumps(list(range(JOBS))), job_budget=job_budget, run_id=run_id, reason="dry")
+        print(f"DRY: {len(goals)} goals ({len(curated_goals)} curated), left=${left:.2f}, budget/job=${job_budget:.3f}, spend ${spent}")
+        return out(skip=0, matrix=json.dumps(list(range(JOBS))), job_budget=job_budget, run_id=run_id, reason="dry")
     api.upload_file(path_or_fileobj=json.dumps({"spent_usd": spent}).encode(), path_in_repo=f"gh/{run_id}/plan/spend.json",
                     repo_id=RAW, repo_type="dataset", commit_message=f"plan {run_id}")
     api.upload_file(path_or_fileobj="\n".join(sorted(u for u in used if u)).encode(), path_in_repo="used_goals.txt",
                     repo_id=RAW, repo_type="dataset", commit_message=f"used goals {run_id}")
     per = {j: sum(g["job"] == j for g in goals) for j in range(JOBS)}
-    print(f"{len(usable)} usable apps, {len(goals)} goals, per job min {min(per.values())} max {max(per.values())}, "
-          f"left ${left:.2f}, plan spend ${spent:.3f}")
+    print(f"{len(usable)} usable apps, {len(goals)} goals ({len(curated_goals)} curated), per job min {min(per.values())} max {max(per.values())}, "
+          f"left_before_reserve ${left:.2f} (reserve ${JUDGE_RESERVE:.2f}), job_budget ${job_budget:.3f}, plan spend ${spent:.3f}")
     out(skip=0 if goals else 1, matrix=json.dumps(list(range(JOBS))), job_budget=job_budget, run_id=run_id, reason="ok")
 
 
