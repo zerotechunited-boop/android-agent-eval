@@ -18,7 +18,7 @@ on:
         required: true
       emus:
         description: emulators per job (1 or 2)
-        default: "2"
+        default: "1"
         required: false
       force:
         description: "1 = run even if another collect run is in progress"
@@ -58,7 +58,7 @@ jobs:
       JUDGE_RESERVE: ${{ vars.JUDGE_RESERVE || '10' }}
       MIN_LEFT: ${{ vars.MIN_LEFT || '6' }}
       MAX_RUN_USD: ${{ vars.MAX_RUN_USD || '15' }}
-      GOALS_PER_JOB: ${{ vars.GOALS_PER_JOB || '220' }}
+      GOALS_PER_JOB: ${{ vars.GOALS_PER_JOB || '180' }}
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
@@ -111,7 +111,7 @@ jobs:
       RUN_ID: ${{ needs.plan.outputs.run_id }}
       MINUTES: ${{ inputs.minutes || '315' }}
       JOB_BUDGET: ${{ needs.plan.outputs.job_budget }}
-      EMUS: ${{ inputs.emus || vars.DEFAULT_EMUS || '2' }}
+      EMUS: ${{ inputs.emus || vars.DEFAULT_EMUS || '1' }}
       GOALS_FILE: plan_goals.jsonl
       PYTHONUTF8: "1"
     steps:
@@ -139,8 +139,8 @@ jobs:
           api-level: 35
           target: google_apis
           arch: x86_64
-          ram-size: ${{ (inputs.emus || vars.DEFAULT_EMUS || '2') == '2' && '2560M' || '3072M' }}
-          cores: ${{ (inputs.emus || vars.DEFAULT_EMUS || '2') == '2' && '2' || '3' }}
+          ram-size: ${{ (inputs.emus || vars.DEFAULT_EMUS || '1') == '2' && '2560M' || '3072M' }}
+          cores: ${{ (inputs.emus || vars.DEFAULT_EMUS || '1') == '2' && '2' || '3' }}
           disk-size: 10G
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
           disable-animations: true
