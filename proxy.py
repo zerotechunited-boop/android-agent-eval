@@ -5,7 +5,7 @@ In the app, Base URL = http://10.0.2.2:<port>/v1 (10.0.2.2 is the host's loopbac
 Each call is routed to Luna or Terra (README.md, "Routing"), recorded to data/calls/<name>.jsonl and charged
 against a USD budget shared by every proxy on the host (data/spend.json). Reasoning text is never saved or returned.
 """
-import argparse, base64, hashlib, json, os, re, sys, threading, time, uuid
+import argparse, base64, hashlib, json, os, random, re, sys, threading, time, uuid
 from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -38,12 +38,16 @@ class BudgetError(Exception):
 
 
 def quota_exhausted(e):
-    """True when an upstream failure means depleted credit, disabled key/subscription, or quota exhaustion."""
+    """True when an upstream failure means depleted credit, disabled key/subscription, or billing quota exhaustion."""
     msg = str(e).lower()
     if e.status in (401, 402, 403):
         return True
-    if e.status == 429 and any(w in msg for w in ("insufficient_quota", "quota", "credit", "billing", "exceeded", "hard limit")):
-        return True
+    rate_limited = ("rate limit" in msg or "requests per" in msg or "tokens per" in msg
+                    or "retry after" in msg or "please retry" in msg)
+    if e.status == 429:
+        if rate_limited:
+            return False
+        return any(w in msg for w in ("insufficient_quota", "quota", "credit", "billing", "exceeded", "hard limit"))
     return any(w in msg for w in ("insufficient_quota", "out of credit", "billing", "subscription", "disabled"))
 
 
@@ -256,7 +260,7 @@ class Proxy:
                 return self.call_upstream(call), call["model"], self.cfg(PRICES[which])
             except UpstreamError as e:
                 missing = e.status == 404 and "DeploymentNotFound" in str(e)
-                dead = missing or e.status in (401, 402, 403, 429) or quota_exhausted(e)
+                dead = missing or e.status in (401, 402, 403) or quota_exhausted(e)
                 if not dead:
                     raise
                 if which == "luna":
@@ -348,7 +352,13 @@ class Proxy:
                         call["effort"], moved = nxt, True
                         continue
                 if (e.status == 0 or e.status >= 500 or (e.status == 429 and not quota_exhausted(e))) and attempt < len(self.waits):
-                    time.sleep(self.waits[attempt])
+                    wait = self.waits[attempt]
+                    if wait > 0 and e.status == 429:
+                        m = re.search(r"retry after (\d+)", str(e), re.I)
+                        if m:
+                            wait = min(35.0, max(float(wait), float(m.group(1))))
+                        wait = wait + random.uniform(0.3, 1.8)
+                    time.sleep(wait)
                     attempt += 1
                     continue
                 raise
