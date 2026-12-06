@@ -249,10 +249,21 @@ def main():
     if E("DRY") == "1":
         print(f"DRY: {len(goals)} goals ({len(curated_goals)} curated), left=${left:.2f}, budget/job=${job_budget:.3f}, spend ${spent}")
         return out(skip=0, matrix=json.dumps(list(range(JOBS))), job_budget=job_budget, run_id=run_id, reason="dry")
-    api.upload_file(path_or_fileobj=json.dumps({"spent_usd": spent}).encode(), path_in_repo=f"gh/{run_id}/plan/spend.json",
-                    repo_id=RAW, repo_type="dataset", commit_message=f"plan {run_id}")
-    api.upload_file(path_or_fileobj="\n".join(sorted(u for u in used if u)).encode(), path_in_repo="used_goals.txt",
-                    repo_id=RAW, repo_type="dataset", commit_message=f"used goals {run_id}")
+    from huggingface_hub import CommitOperationAdd
+    try:
+        api.create_commit(
+            repo_id=RAW,
+            repo_type="dataset",
+            commit_message=f"plan {run_id}",
+            operations=[
+                CommitOperationAdd(path_in_repo=f"gh/{run_id}/plan/spend.json",
+                                   path_or_fileobj=json.dumps({"spent_usd": spent}).encode()),
+                CommitOperationAdd(path_in_repo="used_goals.txt",
+                                   path_or_fileobj="\n".join(sorted(u for u in used if u)).encode()),
+            ],
+        )
+    except Exception as ex:
+        print(f"warning: HF commit skipped ({type(ex).__name__}: {str(ex)[:120]})")
     per = {j: sum(g["job"] == j for g in goals) for j in range(JOBS)}
     print(f"{len(usable)} usable apps, {len(goals)} goals ({len(curated_goals)} curated), per job min {min(per.values())} max {max(per.values())}, "
           f"left_before_reserve ${left:.2f} (reserve ${JUDGE_RESERVE:.2f}), job_budget ${job_budget:.3f}, plan spend ${spent:.3f}")
