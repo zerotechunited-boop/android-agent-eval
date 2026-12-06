@@ -21,7 +21,7 @@ ENV_KEYS = ["AZURE_BASE_URL", "AZURE_API_KEY", "LUNA_BASE_URL", "LUNA_API_KEY",
             "TERRA_PRICE", "LUNA_PLAN_EFFORT", "LUNA_ACT_EFFORT", "TERRA_PLAN_EFFORT", "TERRA_ACT_EFFORT",
             "TERRA_LOOK_EFFORT", "TERRA_FALLBACK_STUCK_EFFORT"]
 TASK_MAX_S = 600  # a task never takes longer (driver timeout 480 s + stop wait 90 s + cleanup): no new task this close to the end
-UPLOAD_EVERY = 15
+UPLOAD_EVERY = 35
 BUDGET_MARGIN = 0.08  # USD left in the job budget below which no new task starts (a hard task can cost this much)
 PATTERNS = ["calls/*", "results.jsonl", "final/*", "images/*", "spend.json", "status.json", "emu.json", "logs/*"]
 
