@@ -199,6 +199,7 @@ class Job:
             launch, pkgs = e["drv"].installed()
             apps = json.loads((HERE / "apps.json").read_text("utf-8")) + [{"app": r["name"], "pkg": r["pkg"]} for r in self.shard_apps()]
             self.apps = {a["app"] for a in apps if a.get("pkg") in pkgs}
+            self.pkg_map = {a["app"]: a["pkg"] for a in apps if a.get("pkg") in pkgs}
             (DATA / "emu.json").write_text(json.dumps({"apps": sorted(self.apps), "launcher_packages": launch}, indent=1), "utf-8")
             say(f"apps installed: {', '.join(sorted(self.apps))}")
 
@@ -283,6 +284,11 @@ class Job:
     def run_one(self, e, g):
         import driver
         task_id = f"{g['id']}-{e['name']}-{int(time.time())}"
+        if g.get("bucket") == "onboarding_recovery":
+            pkg = getattr(self, "pkg_map", {}).get(g["app"])
+            if pkg and pkg not in driver.NO_CLEAR:
+                with contextlib.suppress(Exception):
+                    e["drv"].sh(f"pm clear {pkg} >/dev/null")
         self.control(e, "/control/task", {"task_id": task_id, "goal": g["goal"], "difficulty": g["difficulty"]})
         res = {"status": "driver: error", "seconds": 0, "wall_s": 0, "asks": []}
         try:
@@ -310,6 +316,9 @@ class Job:
                    "errors": sum(bool(r.get("error")) for r in rows), "usd": round(sum(r.get("cost_usd") or 0 for r in rows), 5),
                    "asks": res["asks"], "touched": res.get("touched", []), "ts": round(time.time(), 1),
                    "source": "gh", "run_id": self.a.run_id, "job": self.a.job}
+            for k in ("bucket", "infeasible", "routes", "keypoints"):
+                if k in g:
+                    row[k] = g[k]
             st = re.sub(r"[^\w :.-]", "", res["status"])[:40]
             with self.lock:
                 with open(DATA / "results.jsonl", "a", encoding="utf-8") as f:
