@@ -70,7 +70,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install -q "huggingface_hub==0.36.2" kaggle safetensors torch
+      - run: pip install -q "huggingface_hub==0.36.2" kaggle six python-dateutil safetensors torch
       - id: prep
         run: python eval_prepare.py
       - uses: actions/upload-artifact@v4
