@@ -55,6 +55,8 @@ def check_kaggle_ready(api, kernel_slug):
     r = subprocess.run(["kaggle", "kernels", "status", kernel_slug], env=env, capture_output=True, text=True)
     txt = (r.stdout + "\n" + r.stderr).strip()
     print("kaggle status:", txt, flush=True)
+    if r.returncode != 0 or "Traceback" in txt or "ModuleNotFoundError" in txt:
+        raise RuntimeError(f"kaggle status command error (rc={r.returncode}): {txt[-400:]}")
     if "COMPLETE" not in txt.upper():
         return False, "kaggle_not_complete"
     # Hash/stamp status output to track unique completed runs
