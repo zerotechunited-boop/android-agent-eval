@@ -21,7 +21,25 @@ sys.path.insert(0, str(HERE))
 import proxy  # noqa: E402
 
 MAX_TOKENS = {"PLAN": 360, "ACT": 64, "CHECK": 16, "REPORT": 96, "LOOK": 48, "OTHER": 128}
-STOP_WORDS = {"CHECK": ["\n"], "ACT": ["\n\n"]}
+STOP_WORDS = {
+    "CHECK": ["\n", "<|im_end|>", "<|endoftext|>"],
+    "ACT": ["\n", "\nuser", "<|im_end|>", "<|endoftext|>"],
+    "LOOK": ["\n", "\nuser", "<|im_end|>", "<|endoftext|>"],
+    "PLAN": ["\n\n", "\nuser", "<|im_end|>", "<|endoftext|>"],
+    "REPORT": ["\n\n", "\nuser", "<|im_end|>", "<|endoftext|>"],
+}
+
+
+def _clean_reply(text, typ):
+    """Strip any leaked chat-turn markers or trailing hallucinated lines for single-line actions."""
+    s = proxy.strip_think(text or "")
+    for marker in ("<|im_end|>", "<|endoftext|>", "\nuser\n", "\nassistant\n"):
+        if marker in s:
+            s = s.split(marker, 1)[0]
+    s = s.strip()
+    if typ in ("CHECK", "ACT", "LOOK") and "\n" in s:
+        s = next((ln.strip() for ln in s.splitlines() if ln.strip()), "")
+    return s
 
 
 def _call_student_openai(base_url, model_name, messages, typ, timeout_s=90):
@@ -122,7 +140,7 @@ class EvalProxy:
                 out = {"text": "scroll down", "prompt": 0, "cached": 0, "completion": 2, "reasoning": 0}
                 error = None
         ms = int((time.time() - t0) * 1000)
-        reply = proxy.strip_think(out["text"]) if out else None
+        reply = _clean_reply(out["text"], typ) if out else None
 
         img_rel = None
         if images:
