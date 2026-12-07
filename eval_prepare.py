@@ -119,14 +119,23 @@ def fetch_llama_bin(bin_dir):
     headers = {"Accept": "application/vnd.github+json"}
     if E("GH_API_TOKEN"):
         headers["Authorization"] = f"Bearer {E('GH_API_TOKEN')}"
-    req = urllib.request.Request("https://api.github.com/repos/ggml-org/llama.cpp/releases/latest", headers=headers)
-    rel = json.loads(urllib.request.urlopen(req, timeout=30).read().decode("utf-8"))
-    asset = next(
-        (a for a in rel.get("assets", []) if "bin-ubuntu-x64" in a["name"] and not a["name"].endswith(".sha256")),
-        None,
-    )
+    req = urllib.request.Request("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10", headers=headers)
+    rels = json.loads(urllib.request.urlopen(req, timeout=30).read().decode("utf-8"))
+    asset = None
+    for rel in rels:
+        asset = next(
+            (
+                a for a in rel.get("assets", [])
+                if "-bin-ubuntu-x64" in a["name"]
+                and not a["name"].endswith((".sha256", ".sig"))
+                and not a["name"].startswith("cudart-")
+            ),
+            None,
+        )
+        if asset:
+            break
     if not asset:
-        raise RuntimeError("No bin-ubuntu-x64 asset found in llama.cpp latest release")
+        raise RuntimeError("No bin-ubuntu-x64 asset found in recent llama.cpp releases")
     arc = bin_dir / asset["name"]
     print("Downloading llama.cpp binary:", asset["name"], flush=True)
     urllib.request.urlretrieve(asset["browser_download_url"], arc)
