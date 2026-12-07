@@ -103,7 +103,7 @@ def ensure_text_only(model_dir):
     })
     (dst / "config.json").write_text(json.dumps(out_cfg, indent=2), encoding="utf-8")
     save_file(text_tensors, str(dst / "model.safetensors"), metadata={"format": "pt"})
-    for fn in ("tokenizer.json", "tokenizer_config.json", "generation_config.json", "chat_template.jinja", "vocab.json", "merges.txt"):
+    for fn in ("tokenizer.json", "tokenizer_config.json", "generation_config.json", "chat_template.jinja", "vocab.json", "merges.txt", "added_tokens.json", "special_tokens_map.json"):
         if (model_dir / fn).exists():
             shutil.copy2(model_dir / fn, dst / fn)
     print(f"Converted checkpoint to text-only Qwen3_5ForCausalLM ({len(text_tensors)} tensors) -> {dst}", flush=True)
@@ -256,9 +256,9 @@ def main():
     llama_src = bundle / "llama_src"
     fetch_llama_bin(bundle / "bin")
     run(f"git clone --depth 1 https://github.com/ggml-org/llama.cpp.git {llama_src}")
-    run(f"pip install -q {llama_src / 'gguf-py'} protobuf sentencepiece safetensors")
+    run(f"pip install -q {llama_src / 'gguf-py'} protobuf sentencepiece safetensors transformers")
     run(f"python {llama_src / 'convert_hf_to_gguf.py'} {text_dir} --outfile {gguf_f16} --outtype f16")
-    run(f"{bundle / 'bin' / 'llama-quantize'} {gguf_f16} {gguf_q} {quant}")
+    run(f"LD_LIBRARY_PATH={bundle / 'bin'}:${{LD_LIBRARY_PATH:-}} {bundle / 'bin' / 'llama-quantize'} {gguf_f16} {gguf_q} {quant}")
     gguf_f16.unlink(missing_ok=True)
     shutil.rmtree(llama_src, ignore_errors=True)
     if raw_dir.exists() and raw_dir != text_dir:
