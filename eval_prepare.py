@@ -268,7 +268,9 @@ def main():
     fetch_llama_bin(bundle / "bin")
     run(f"git clone --depth 1 https://github.com/ggml-org/llama.cpp.git {llama_src}")
     run(f"pip install -q {llama_src / 'gguf-py'} protobuf sentencepiece safetensors transformers")
-    run(f"python {llama_src / 'convert_hf_to_gguf.py'} {text_dir} --outfile {gguf_f16} --outtype f16")
+    cfg_txt = json.loads((Path(text_dir) / "config.json").read_text("utf-8"))
+    no_mtp_flag = " --no-mtp" if cfg_txt.get("mtp_num_hidden_layers") == 0 else ""
+    run(f"python {llama_src / 'convert_hf_to_gguf.py'} {text_dir} --outfile {gguf_f16} --outtype f16{no_mtp_flag}")
     run(f"LD_LIBRARY_PATH={bundle / 'bin'}:${{LD_LIBRARY_PATH:-}} {bundle / 'bin' / 'llama-quantize'} {gguf_f16} {gguf_q} {quant}")
     gguf_f16.unlink(missing_ok=True)
     shutil.rmtree(llama_src, ignore_errors=True)
