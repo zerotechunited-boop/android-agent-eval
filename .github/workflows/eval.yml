@@ -178,10 +178,34 @@ jobs:
           python-version: "3.11"
       - run: pip install -q "huggingface_hub==0.36.2"
       - name: Aggregate Scoreboard & Weak Spots
+        env:
+          EVAL_RESULT: ${{ needs.eval.result }}
         run: |
           python eval_report.py shards --out-json eval_report.json --out-md eval_report.md
           cat eval_report.md >> "$GITHUB_STEP_SUMMARY"
-          python -c "import os; from huggingface_hub import HfApi; api=HfApi(token=os.environ['HF_TOKEN']); repo=os.environ['HF_USERNAME']+'/zero-performer-raw'; [api.upload_file(path_or_fileobj=f, path_in_repo=f'evals/{os.environ[\"EVAL_ID\"]}/{f}', repo_id=repo, repo_type='dataset') for f in ('eval_report.json','eval_report.md')]; tag=os.environ.get('KAGGLE_TAG'); tag and api.upload_file(path_or_fileobj=b'done\n', path_in_repo=f'evals/{tag}.done', repo_id=repo, repo_type='dataset')"
+          python - << 'PY'
+          import json
+          import os
+          from pathlib import Path
+          from huggingface_hub import HfApi
+
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          repo = f"{os.environ['HF_USERNAME']}/zero-performer-raw"
+          eval_id = os.environ["EVAL_ID"]
+          for fn in ("eval_report.json", "eval_report.md"):
+              api.upload_file(path_or_fileobj=fn, path_in_repo=f"evals/{eval_id}/{fn}", repo_id=repo, repo_type="dataset")
+
+          tag = (os.environ.get("KAGGLE_TAG") or "").strip()
+          has_results = any(p.stat().st_size > 0 for p in Path("shards").rglob("results.jsonl")) if Path("shards").exists() else False
+          rep = json.loads(Path("eval_report.json").read_text("utf-8"))
+          total_tasks = int((rep.get("summary") or {}).get("total_tasks") or 0)
+          eval_result = os.environ.get("EVAL_RESULT", "")
+          print(f"done-marker check: tag={tag} eval_result={eval_result} has_results={has_results} total_tasks={total_tasks}")
+          if tag and has_results and total_tasks > 0:
+              api.upload_file(path_or_fileobj=b"done\n", path_in_repo=f"evals/{tag}.done", repo_id=repo, repo_type="dataset")
+          else:
+              print("Skipping .done marker upload (no evaluated shard results)")
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: eval-report-${{ needs.prepare.outputs.eval_id }}
