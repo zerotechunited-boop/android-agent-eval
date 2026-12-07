@@ -6,10 +6,7 @@ stays pure stdlib so it runs unmodified inside both Kaggle SFT and GitHub eval.
 import re
 
 CALL_TYPES = ("PLAN", "ACT", "CHECK", "REPORT")
-TEXT_CHAT_TYPES = ("TALK", "WRITE")
-ALL_SFT_TYPES = CALL_TYPES + TEXT_CHAT_TYPES
-MAX_WORDS = {"PLAN": 180, "ACT": 80, "CHECK": 2, "REPORT": 80, "TALK": 160, "WRITE": 260}
-_ROBOTIC_RE = re.compile(r"^(?:tap\s+\d+|scroll\s+(?:up|down|left|right)|key\s+(?:back|home|enter|notifications)|y|n|wait|done)$", re.I)
+MAX_WORDS = {"PLAN": 180, "ACT": 80, "CHECK": 2, "REPORT": 80}
 ARROWS = ("=>", "->", "\u2192", "\u21d2")
 DIRS = {"down", "up", "left", "right"}
 KEYS = {"back", "home", "enter", "notifications"}
@@ -89,7 +86,6 @@ def parse_act(reply):
         if toks and toks[0].strip("[]()#.,").isdigit():
             return True, "tap", toks[0].strip("[]()#.,")
         return (bool(rest.strip()), "tap", rest.strip()) if rest.strip() else (False, None, "")
-    # type
     toks = rest.split(None, 1)
     if len(toks) == 2 and toks[0].strip("[]()#.,").isdigit():
         return True, "type", f"{toks[0].strip('[]()#.,')} {toks[1]}"
@@ -138,14 +134,6 @@ def parse_report(reply):
     return (bool(s), "text", s)
 
 
-def parse_talk_or_write(reply):
-    """Validate fluent natural language reply (talking, message writing, email drafting) and reject leaked GUI commands."""
-    s = strip_think(reply).strip()
-    if len(s) < 2 or _ROBOTIC_RE.match(s):
-        return False, None, ""
-    return True, "text", s
-
-
 def parse_reply(call_type, reply):
     if call_type == "ACT":
         return parse_act(reply)
@@ -156,8 +144,6 @@ def parse_reply(call_type, reply):
         return parse_plan(reply)
     if call_type == "REPORT":
         return parse_report(reply)
-    if call_type in TEXT_CHAT_TYPES:
-        return parse_talk_or_write(reply)
     return False, None, ""
 
 
@@ -188,7 +174,6 @@ def score_prediction(call_type, gold_reply, pred_reply):
         else:
             arg_ok = choice_ok
         return {"parse_ok": True, "choice_ok": choice_ok, "arg_ok": choice_ok and arg_ok, "short_ok": short_ok}
-    # REPORT
     return {"parse_ok": True, "choice_ok": True, "arg_ok": True, "short_ok": short_ok}
 
 
