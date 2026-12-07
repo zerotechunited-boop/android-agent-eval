@@ -159,7 +159,7 @@ jobs:
 
   report:
     needs: [prepare, eval]
-    if: always() && needs.prepare.outputs.skip == '0'
+    if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.skip == '0'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
