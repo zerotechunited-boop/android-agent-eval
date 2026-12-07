@@ -9,6 +9,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -41,6 +42,67 @@ def write_env():
     if not os.environ.get("BUDGET_USD"):
         lines.append("BUDGET_USD=1.0\n")
     (HERE / ".env.local").write_text("".join(lines), "utf-8")
+
+
+def ensure_driver_assets(here=HERE, bundle=None):
+    """Ensure TinyAgent APK and tools/ui.dex exist locally and wire driver globals before drv.setup()."""
+    here = Path(here)
+    bundle = Path(bundle) if bundle else None
+    dex = here / "tools" / "ui.dex"
+    apks = sorted(here.glob("*.apk"))
+
+    if not apks and bundle:
+        for p in sorted(bundle.glob("*.apk")):
+            dst = here / p.name
+            shutil.copy2(p, dst)
+            apks.append(dst)
+    if not dex.exists() and bundle and (bundle / "tools" / "ui.dex").exists():
+        dex.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(bundle / "tools" / "ui.dex", dex)
+
+    # Optional HF fallback if checked-out assets are missing
+    if (not apks or not dex.exists()) and os.environ.get("HF_TOKEN") and os.environ.get("HF_USERNAME"):
+        try:
+            from huggingface_hub import hf_hub_download
+            for repo_suffix in ("zero-performer-apks", "zero-performer-raw"):
+                repo_id = f"{os.environ['HF_USERNAME']}/{repo_suffix}"
+                if not apks:
+                    with contextlib.suppress(Exception):
+                        p = hf_hub_download(repo_id, "tinyagent-debug.apk", repo_type="dataset", token=os.environ["HF_TOKEN"])
+                        dst = here / "tinyagent-debug.apk"
+                        shutil.copy2(p, dst)
+                        apks = [dst]
+                if not dex.exists():
+                    with contextlib.suppress(Exception):
+                        p = hf_hub_download(repo_id, "tools/ui.dex", repo_type="dataset", token=os.environ["HF_TOKEN"])
+                        dex.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(p, dex)
+        except Exception:
+            pass
+
+    if not apks:
+        raise FileNotFoundError(f"TinyAgent APK (*.apk) not found in {here}")
+    if not dex.exists():
+        raise FileNotFoundError(f"tools/ui.dex not found at {dex}")
+
+    driver.ADB = shutil.which("adb") or driver.ADB
+    driver.APK_GLOB = str(here / "*.apk")
+    driver.build_dex = lambda p=dex: p
+    return apks[0], dex
+
+
+def wait_proxy(port=8081, proc=None, timeout_s=20):
+    t0 = time.time()
+    while time.time() - t0 < timeout_s:
+        if proc is not None and proc.poll() is not None:
+            raise RuntimeError(f"eval_proxy exited early ({proc.returncode})")
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as r:
+                if r.status == 200:
+                    return
+        except Exception:
+            time.sleep(0.5)
+    raise RuntimeError(f"eval_proxy did not become healthy on 127.0.0.1:{port} within {timeout_s}s")
 
 
 def start_llama(model_path, bin_dir, port=8090, threads=3):
@@ -95,7 +157,7 @@ def main():
         stdout=proxy_log,
         stderr=subprocess.STDOUT,
     )
-    time.sleep(2)
+    wait_proxy(8081, proc=proxy_proc, timeout_s=20)
 
     class EvalDriver(driver.Driver):
         def prefs_xml(self):
@@ -109,14 +171,31 @@ def main():
             self.reverse()
             super().setup()
 
+        def ready(self):
+            super().ready()
+            self.reverse()
+
     try:
+        apk_path, dex_path = ensure_driver_assets(HERE, bundle)
+        say(f"driver assets ready: apk={apk_path.name} dex={dex_path.name} adb={driver.ADB}")
         jhelper = J.Job(argparse.Namespace(job=a.job, jobs=a.jobs, run_id=a.eval_id, minutes=a.minutes,
                                            budget=1.0, emus=1, goals=a.goals))
         drv = EvalDriver("emulator-5554", 8081, data=DATA, log=say)
-        drv.setup()
+        for attempt in range(4):
+            try:
+                drv.setup()
+                break
+            except driver.DeviceError as ex:
+                if attempt == 3:
+                    raise
+                say(f"drv.setup() transient error ({ex}), retrying ({attempt + 1}/3)")
+                time.sleep(20)
+                with contextlib.suppress(Exception):
+                    drv.sh("input keyevent 4; input keyevent 3")
 
-        if Path(a.shards).exists() and a.shards != "shards.json":
-            (HERE / "shards.json").write_text(Path(a.shards).read_text("utf-8"), "utf-8")
+        shards_path = Path(a.shards) if Path(a.shards).exists() else (HERE / a.shards)
+        if shards_path.exists() and shards_path.resolve() != (HERE / "shards.json").resolve():
+            (HERE / "shards.json").write_text(shards_path.read_text("utf-8"), "utf-8")
         try:
             jhelper.install_shard({"serial": "emulator-5554", "tag": ""})
         except Exception as ex:
@@ -136,7 +215,8 @@ def main():
         installed = {pkg_to_name[p] for p in launch if p in pkg_to_name}
         say(f"installed recognized apps: {len(installed)}")
 
-        all_goals = G.load(HERE / a.goals)
+        goals_path = Path(a.goals) if Path(a.goals).exists() else (HERE / a.goals)
+        all_goals = G.load(goals_path)
         mine = [g for g in all_goals if g.get("job") == a.job and (set(g.get("needs") or []) | {g["app"]}) <= installed]
         say(f"running {len(mine)} eval goals (deadline {a.minutes - a.judge_reserve_min} min)")
 
