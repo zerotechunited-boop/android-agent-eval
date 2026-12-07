@@ -220,6 +220,19 @@ def build_eval_goals_and_shards(api, jobs, tasks_per_job, eval_id):
     return len(assigned)
 
 
+def convert_to_gguf(llama_src, text_dir, gguf_f16, no_mtp_flag, work_dir):
+    """Run convert_hf_to_gguf.py inside an isolated venv so transformers never mutates sys.executable's huggingface_hub."""
+    llama_src = Path(llama_src)
+    venv_dir = Path(work_dir) / "llama_venv"
+    run(f'"{sys.executable}" -m venv --system-site-packages "{venv_dir}"')
+    vpy = venv_dir / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python")
+    try:
+        run(f'"{vpy}" -m pip install -q "{llama_src / "gguf-py"}" protobuf sentencepiece safetensors transformers')
+        run(f'"{vpy}" "{llama_src / "convert_hf_to_gguf.py"}" "{text_dir}" --outfile "{gguf_f16}" --outtype f16{no_mtp_flag}')
+    finally:
+        shutil.rmtree(venv_dir, ignore_errors=True)
+
+
 def main():
     from huggingface_hub import HfApi, snapshot_download
 
@@ -267,10 +280,9 @@ def main():
     llama_src = bundle / "llama_src"
     fetch_llama_bin(bundle / "bin")
     run(f"git clone --depth 1 https://github.com/ggml-org/llama.cpp.git {llama_src}")
-    run(f"pip install -q {llama_src / 'gguf-py'} protobuf sentencepiece safetensors transformers")
     cfg_txt = json.loads((Path(text_dir) / "config.json").read_text("utf-8"))
     no_mtp_flag = " --no-mtp" if cfg_txt.get("mtp_num_hidden_layers") == 0 else ""
-    run(f"python {llama_src / 'convert_hf_to_gguf.py'} {text_dir} --outfile {gguf_f16} --outtype f16{no_mtp_flag}")
+    convert_to_gguf(llama_src, text_dir, gguf_f16, no_mtp_flag, bundle)
     run(f"LD_LIBRARY_PATH={bundle / 'bin'}:${{LD_LIBRARY_PATH:-}} {bundle / 'bin' / 'llama-quantize'} {gguf_f16} {gguf_q} {quant}")
     gguf_f16.unlink(missing_ok=True)
     shutil.rmtree(llama_src, ignore_errors=True)
@@ -282,8 +294,10 @@ def main():
     # Mirror quantized GGUF + eval metadata to HF for reproducibility
     try:
         api.create_repo(GGUF_REPO, repo_type="model", private=True, exist_ok=True)
-        api.upload_file(path_or_fileobj=str(gguf_q), path_in_repo=f"zero-performer-{eval_id}-{quant}.gguf",
+        dst_name = f"zero-performer-{eval_id}-{quant}.gguf"
+        api.upload_file(path_or_fileobj=str(gguf_q), path_in_repo=dst_name,
                         repo_id=GGUF_REPO, repo_type="model", commit_message=f"Upload GGUF {eval_id}")
+        print(f"Uploaded GGUF to {GGUF_REPO}/{dst_name}", flush=True)
     except Exception as ex:
         print(f"warning: HF GGUF upload skipped: {ex}", flush=True)
 
