@@ -1,0 +1,191 @@
+name: eval_performer
+run-name: eval ${{ inputs.eval_id || 'auto_kaggle' }}
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+    inputs:
+      eval_id:
+        description: evaluation id (optional)
+        required: false
+      hf_model:
+        description: Hugging Face model repo (leave empty to pull completed Kaggle kernel)
+        required: false
+      kaggle_kernel:
+        description: Kaggle kernel slug to watch/download
+        default: "mustafabb/zero-performer-sft"
+        required: false
+      jobs:
+        description: parallel GitHub emulator runners
+        default: "20"
+        required: false
+      tasks_per_job:
+        description: tasks per runner (20x12 = 240 tasks)
+        default: "12"
+        required: false
+      minutes:
+        description: max minutes per runner including LLM-as-judge
+        default: "180"
+        required: false
+      quant:
+        description: GGUF quantization for fast CPU inference
+        default: "Q4_K_M"
+        required: false
+      force:
+        description: "1 = run even if Kaggle version already evaluated"
+        default: "0"
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      skip: ${{ steps.prep.outputs.skip }}
+      eval_id: ${{ steps.prep.outputs.eval_id }}
+      matrix: ${{ steps.prep.outputs.matrix }}
+      kaggle_tag: ${{ steps.prep.outputs.kaggle_tag }}
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      HF_USERNAME: ${{ secrets.HF_USERNAME }}
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME || vars.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      GH_API_TOKEN: ${{ github.token }}
+      EVENT_NAME: ${{ github.event_name }}
+      AUTO_EVAL_AFTER_KAGGLE: ${{ vars.AUTO_EVAL_AFTER_KAGGLE || '1' }}
+      HF_MODEL: ${{ inputs.hf_model || '' }}
+      KAGGLE_KERNEL: ${{ inputs.kaggle_kernel || 'mustafabb/zero-performer-sft' }}
+      EVAL_ID: ${{ inputs.eval_id || '' }}
+      JOBS: ${{ inputs.jobs || '20' }}
+      TASKS_PER_JOB: ${{ inputs.tasks_per_job || '12' }}
+      QUANT: ${{ inputs.quant || 'Q4_K_M' }}
+      FORCE: ${{ inputs.force || '0' }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q "huggingface_hub==0.36.2" kaggle safetensors torch
+      - id: prep
+        run: python eval_prepare.py
+      - uses: actions/upload-artifact@v4
+        if: steps.prep.outputs.skip == '0'
+        with:
+          name: eval-bundle
+          path: |
+            eval_bundle/model.gguf
+            eval_bundle/bin/
+            eval_goals.jsonl
+            eval_shards.json
+          retention-days: 3
+
+  eval:
+    needs: prepare
+    if: needs.prepare.outputs.skip == '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        job: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    env:
+      AZURE_BASE_URL: ${{ secrets.AZURE_BASE_URL }}
+      AZURE_API_KEY: ${{ secrets.AZURE_API_KEY }}
+      LUNA_BASE_URL: ${{ secrets.LUNA_BASE_URL }}
+      LUNA_API_KEY: ${{ secrets.LUNA_API_KEY }}
+      BACKUP_LUNA_BASE_URL: ${{ secrets.BACKUP_LUNA_BASE_URL }}
+      BACKUP_LUNA_API_KEY: ${{ secrets.BACKUP_LUNA_API_KEY }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      HF_USERNAME: ${{ secrets.HF_USERNAME }}
+      LUNA_MODEL: ${{ secrets.LUNA_MODEL }}
+      TERRA_MODEL: ${{ secrets.TERRA_MODEL }}
+      LUNA_PRICE: ${{ secrets.LUNA_PRICE }}
+      TERRA_PRICE: ${{ secrets.TERRA_PRICE }}
+      JUDGE_MODEL: gpt-6-luna
+      JUDGE_EFFORT: medium
+      JOB: ${{ matrix.job }}
+      JOBS: ${{ inputs.jobs || '20' }}
+      EVAL_ID: ${{ needs.prepare.outputs.eval_id }}
+      MINUTES: ${{ inputs.minutes || '180' }}
+      GOALS_FILE: eval_goals.jsonl
+      SHARDS_FILE: eval_shards.json
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: eval-bundle
+      - run: chmod +x eval_bundle/bin/* || true
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q "openai>=1.60" "huggingface_hub==0.36.2"
+      - name: Run Eval + LLM Judge
+        timeout-minutes: 195
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          ram-size: 2560M
+          cores: 3
+          disk-size: 10G
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
+          disable-animations: true
+          script: python eval_job.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-shard-${{ needs.prepare.outputs.eval_id }}-${{ matrix.job }}
+          path: |
+            data/results.jsonl
+            data/verdicts.jsonl
+            data/calls/*.jsonl
+            data/eval_report.json
+            data/eval_report.md
+          retention-days: 7
+          if-no-files-found: ignore
+
+  report:
+    needs: [prepare, eval]
+    if: always() && needs.prepare.outputs.skip == '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      HF_USERNAME: ${{ secrets.HF_USERNAME }}
+      EVAL_ID: ${{ needs.prepare.outputs.eval_id }}
+      KAGGLE_TAG: ${{ needs.prepare.outputs.kaggle_tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: eval-shard-${{ needs.prepare.outputs.eval_id }}-*
+          path: shards
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q "huggingface_hub==0.36.2"
+      - name: Aggregate Scoreboard & Weak Spots
+        run: |
+          python eval_report.py shards --out-json eval_report.json --out-md eval_report.md
+          cat eval_report.md >> "$GITHUB_STEP_SUMMARY"
+          python -c "import os; from huggingface_hub import HfApi; api=HfApi(token=os.environ['HF_TOKEN']); repo=os.environ['HF_USERNAME']+'/zero-performer-raw'; [api.upload_file(path_or_fileobj=f, path_in_repo=f'evals/{os.environ[\"EVAL_ID\"]}/{f}', repo_id=repo, repo_type='dataset') for f in ('eval_report.json','eval_report.md')]; tag=os.environ.get('KAGGLE_TAG'); tag and api.upload_file(path_or_fileobj=b'done\n', path_in_repo=f'evals/{tag}.done', repo_id=repo, repo_type='dataset')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eval-report-${{ needs.prepare.outputs.eval_id }}
+          path: |
+            eval_report.json
+            eval_report.md
+          retention-days: 30
