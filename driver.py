@@ -11,8 +11,12 @@ from pathlib import Path
 import proxy
 
 HERE = Path(__file__).resolve().parent
-SDK = Path(os.environ.get("ANDROID_SDK_ROOT") or Path(os.environ.get("LOCALAPPDATA", "")) / "Android" / "Sdk")
-ADB = str(SDK / "platform-tools" / "adb.exe")
+SDK = Path(
+    os.environ.get("ANDROID_HOME")
+    or os.environ.get("ANDROID_SDK_ROOT")
+    or (Path(os.environ["LOCALAPPDATA"]) / "Android" / "Sdk" if os.name == "nt" and os.environ.get("LOCALAPPDATA") else "/usr/local/lib/android/sdk")
+)
+ADB = str(SDK / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb"))
 APK_GLOB = str(HERE.parent / "app" / "build" / "outputs" / "apk" / "debug" / "*.apk")
 PKG, SERVICE = "app.tinyagent", "app.tinyagent/app.tinyagent.Phone"
 UI = "CLASSPATH=/data/local/tmp/ui.dex app_process /system/bin Ui"
@@ -42,7 +46,7 @@ def build_dex():
     out = HERE / "tools" / "cls"
     out.mkdir(exist_ok=True)
     jar = sorted(glob.glob(str(SDK / "platforms" / "android-*" / "android.jar")))[-1]
-    d8 = sorted(glob.glob(str(SDK / "build-tools" / "*" / "d8.bat")))[-1]
+    d8 = sorted(glob.glob(str(SDK / "build-tools" / "*" / ("d8.bat" if os.name == "nt" else "d8"))))[-1]
     subprocess.run(["javac", "-nowarn", "-source", "11", "-target", "11", "-cp", jar, "-d", str(out), str(src)], check=True, capture_output=True)
     subprocess.run([d8, "--min-api", "30", "--output", str(out), *map(str, out.glob("*.class"))], check=True, capture_output=True)
     os.replace(out / "classes.dex", dex)
